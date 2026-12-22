@@ -1,9 +1,17 @@
-"""Minimal HER runtime health API. It exposes no publishing or mutation endpoint."""
+"""HER runtime API: health plus authenticated, side-effect-free operations."""
 import os
+from typing import Any
 
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI, HTTPException
+from pydantic import BaseModel, Field
 
-app = FastAPI(title="HER Publisher Runtime", version="3.7.0")
+from her_platform.runtime_api import require_runtime_token, validate_content_payload
+
+app = FastAPI(title="HER Publisher Runtime", version="3.8.0")
+
+
+class ContentValidationRequest(BaseModel):
+    content: dict[str, Any] = Field(description="HER content schema v1.0 object")
 
 
 @app.get("/health/live")
@@ -13,7 +21,6 @@ def live():
 
 @app.get("/health/ready")
 def ready():
-    # Credentials are intentionally not returned. This checks configuration presence only.
     required = (
         "SUPABASE_URL",
         "SUPABASE_SERVICE_ROLE_KEY",
@@ -29,4 +36,14 @@ def ready():
         "configured": configured,
         "missing": missing,
         "publishing_enabled": False,
+        "runtime_api_auth_configured": bool(os.getenv("HER_RUNTIME_API_TOKEN", "").strip()),
     }
+
+
+@app.post("/v1/validate-content", dependencies=[Depends(require_runtime_token)])
+def validate_content(request: ContentValidationRequest):
+    """Validate schema and editorial references; never writes, uploads, or publishes."""
+    result = validate_content_payload(request.content)
+    if not result["valid"]:
+        return {"status": "invalid", **result}
+    return {"status": "valid", **result}
