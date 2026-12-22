@@ -451,7 +451,7 @@ export default {
     }
 
 
-    const reconcileMatch = url.pathname.match(/^\\/v1\\/jobs\\/([A-Za-z0-9_-]+)\\/reconcile$/);
+    const reconcileMatch = url.pathname.match(/^\/v1\/jobs\/([A-Za-z0-9_-]+)\/reconcile$/);
     if (request.method === "POST" && reconcileMatch) {
       const jobId = reconcileMatch[1];
       try {
@@ -533,7 +533,7 @@ export default {
       }
     }
 
-    const eventsMatch = url.pathname.match(/^\\/v1\\/jobs\\/([A-Za-z0-9_-]+)\\/events$/);
+    const eventsMatch = url.pathname.match(/^\/v1\/jobs\/([A-Za-z0-9_-]+)\/events$/);
     if (request.method === "GET" && eventsMatch) {
       try {
         const response = await supabaseRequest(env,
