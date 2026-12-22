@@ -13,7 +13,8 @@ Required content: identity/revision, pillar, editorial thesis, source provenance
 python scripts/her_editorial.py validate path/to/package
 python scripts/her_editorial.py status path/to/package
 python scripts/her_editorial.py approve-content path/to/package --reviewer "Name" --note "..."
-python scripts/her_editorial.py approve-visual path/to/package --reviewer "Name" --note "..."
+python scripts/her_render.py path/to/package --output path/to/ready_slides
+python scripts/her_editorial.py approve-visual path/to/package --reviewer "Name" --note "..." --visual-dir path/to/ready_slides
 python scripts/her_editorial.py verify path/to/package
 python scripts/her_editorial.py reject path/to/package --reviewer "Name" --note "..."
 ```
