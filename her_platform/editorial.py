@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any
 
 PILLARS = {"heritage", "wisdom", "branding"}
+REQUIRED_SLIDE_COUNT = 4
 class EditorialError(ValueError): pass
 
 def _now(): return datetime.now(timezone.utc).isoformat()
@@ -45,6 +46,8 @@ def validate_content(data: Any, package_dir: Path) -> list[str]:
     slides=data.get('slides')
     if not isinstance(slides,list) or not slides: errors.append('slides must be a non-empty list')
     else:
+        if len(slides) != REQUIRED_SLIDE_COUNT:
+            errors.append(f'Production content must contain exactly {REQUIRED_SLIDE_COUNT} slides; found {len(slides)}')
         for i,s in enumerate(slides,1):
             if not isinstance(s,dict): errors.append(f'Slide {i} must be an object'); continue
             if s.get('slide_number')!=i: errors.append('Slide numbers must be contiguous and ordered from 1')
@@ -70,7 +73,10 @@ def snapshot(content_path: Path, visual_dir: Path | None = None):
     if visual_dir is not None:
         visual_dir=Path(visual_dir)
         files=sorted(p for p in visual_dir.glob('slide-*.jpg') if p.is_file())
-        if not files: raise EditorialError(f'No rendered slide JPEGs found in {visual_dir}')
+        expected = [f'slide-{i}.jpg' for i in range(1, REQUIRED_SLIDE_COUNT + 1)]
+        actual = [p.name for p in files]
+        if actual != expected:
+            raise EditorialError(f'Visual approval requires exactly {REQUIRED_SLIDE_COUNT} ordered JPEGs: {expected}; found {actual}')
         for p in files:
             rendered.append({'name':p.name,'sha256':_sha(p),'bytes':p.stat().st_size})
     return {'content_sha256':_sha(content_path),'assets':assets,'rendered_visuals':rendered}
