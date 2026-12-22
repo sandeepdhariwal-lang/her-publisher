@@ -69,3 +69,17 @@ The repository includes `scripts/asset-approval.mjs`, a Node.js built-in-crypto 
 This CLI is an offline signing utility, not an automated editorial approval engine. It does not read or attest to Supabase lifecycle state, validate a frozen content snapshot, or decide whether visual approval has been granted. The operator must perform those checks before invoking it. Never make the private key available to an AI agent, web endpoint or production Worker.
 
 CI runs deterministic issuer tests and verifies Ed25519 signatures; it does not access keys, R2, Supabase or production services.
+
+
+## Workflow reconciliation and audit trail
+
+- `POST /v1/jobs/{job_id}/reconcile` inspects the Cloudflare Workflow instance using its original job ID and synchronizes the Supabase ledger with the authoritative Workflow status.
+- If a queued job has no Workflow instance, reconciliation attempts dispatch with the same ID. If the create response is ambiguous, it checks the original ID before reporting failure; it never intentionally creates a second instance.
+- A queued job is limited to five recorded reconciliation attempts. After that, automatic recovery stops and requires operator review.
+- Running or terminal jobs whose Workflow instance cannot be found are never restarted automatically. The endpoint returns HTTP 409 with `manual_review_required: true`.
+- Workflow statuses `queued`, `running`, `paused`, `waiting`, `waitingForPause`, `complete`, `errored` and `terminated` are mapped into the existing four-state Supabase job ledger. Paused/waiting instances remain operationally running in the ledger.
+- `GET /v1/jobs/{job_id}/events` returns the append-only reconciliation history, including attempt number, ledger transition, Workflow status and diagnostic details.
+- The audit table `public.her_runtime_job_events` is private to `service_role`. Apply migration `20261222180000_add_her_runtime_job_events.sql` before enabling reconciliation.
+- Reconciliation is operator-triggered in this revision. No Cron Trigger or unattended retry loop is enabled.
+
+The reconciliation endpoint requires the same `Authorization: Bearer $HER_API_TOKEN` as other job operations. This code change does not apply the migration, deploy the Worker, mutate R2, or publish content.
