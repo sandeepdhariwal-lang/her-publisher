@@ -101,7 +101,7 @@ async function verifyAssetApproval(env: Env, body: JsonObject): Promise<boolean>
   const expiresAt = a.expires_at as string;
   const nonce = a.nonce as string;
   const signature = a.signature as string;
-  if (!/^HER-[A-Z0-9-]+$/.test(contentId) || !/^\\d{4}$/.test(revision) || !/^[a-f0-9]{64}$/.test(sha256) || !/^[A-Za-z0-9_-]{16,128}$/.test(nonce)) return false;
+  if (!/^HER-[A-Z0-9-]+$/.test(contentId) || !/^\d{4}$/.test(revision) || !/^[a-f0-9]{64}$/.test(sha256) || !/^[A-Za-z0-9_-]{16,128}$/.test(nonce)) return false;
   if (objectKey !== body.object_key || sha256 !== body.sha256 || contentType !== body.content_type) return false;
   if (objectKey.split("/")[1] !== contentId || objectKey.split("/")[3] !== revision) return false;
   const expiry = Date.parse(expiresAt);

@@ -51,3 +51,18 @@ Install dependencies, then run `npm run dev` from this directory. Configure loca
 - The job ledger retains the signed approval evidence; newly created R2 objects retain the approval nonce and expiry as metadata.
 - This operation does not update `her_plates` publishing pointers and does not publish.
 - The upload request body carries base64 data; keep individual objects at or below 8 MB. For larger assets, implement multipart upload separately.
+
+
+## Offline approval issuer
+
+The repository includes `scripts/asset-approval.mjs`, a Node.js built-in-crypto CLI:
+1. Generate a signing keypair in a trusted offline environment:
+   `node scripts/asset-approval.mjs keygen --private-out /secure/her-approval-private.pem --public-out her-approval-public.b64`
+2. Configure the printed base64 public key as Worker secret `HER_ASSET_APPROVAL_PUBLIC_KEY`. Never upload the private key to GitHub, Cloudflare, Supabase or the runtime.
+3. Only after a human has independently verified that the exact revision is visually approved and its immutable object/checksum is correct, sign the exact asset fields:
+   `HER_ASSET_APPROVAL_PRIVATE_KEY_PEM="$(cat /secure/her-approval-private.pem)" node scripts/asset-approval.mjs sign --content-id HER-08 --revision 0001 --object-key plates/HER-08/revisions/0001/slides/slide-001.jpg --sha256 <64-char-lowercase-hex> --content-type image/jpeg`
+4. Attach the returned approval object to the matching `store_approved_asset` request. Each signature expires within 30–600 seconds and is bound to one object key, digest and content type.
+
+This CLI is an offline signing utility, not an automated editorial approval engine. It does not read or attest to Supabase lifecycle state, validate a frozen content snapshot, or decide whether visual approval has been granted. The operator must perform those checks before invoking it. Never make the private key available to an AI agent, web endpoint or production Worker.
+
+CI runs deterministic issuer tests and verifies Ed25519 signatures; it does not access keys, R2, Supabase or production services.

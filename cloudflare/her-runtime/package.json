@@ -4,6 +4,7 @@
   "type": "module",
   "scripts": {
     "typecheck": "wrangler types && tsc --noEmit",
+    "test:approval": "node --test ../../scripts/asset-approval.test.mjs",
     "deploy": "wrangler deploy",
     "dev": "wrangler dev"
   },

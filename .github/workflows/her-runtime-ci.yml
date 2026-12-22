@@ -5,10 +5,12 @@ on:
     branches: [main]
     paths:
       - "cloudflare/her-runtime/**"
+      - "scripts/asset-approval.*"
       - "Dockerfile"
   pull_request:
     paths:
       - "cloudflare/her-runtime/**"
+      - "scripts/asset-approval.*"
       - "Dockerfile"
   workflow_dispatch:
 
@@ -30,6 +32,8 @@ jobs:
           node-version: "22"
       - name: Install dependencies
         run: npm install
+      - name: Test offline approval issuer
+        run: npm run test:approval
       - name: Generate Cloudflare binding types
         run: npx wrangler types
       - name: Type-check Worker
