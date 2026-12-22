@@ -10,10 +10,10 @@ class PromotionGateTests(unittest.TestCase):
           'editorial':{'title':'Title','central_thesis':'Thesis','summary':'Summary'},
           'sources':[{'source_id':'S1','title':'Source','url':'https://example.org'}],
           'claims':[{'claim_id':'C1','text':'Claim','source_ids':['S1'],'status':'supported'}],
-          'slides':[{'slide_number':1,'headline':'H','body':'B','claim_ids':['C1'],'asset':'source.jpg'}]}
+          'slides':[{'slide_number':i,'headline':f'H{i}','body':'B','claim_ids':['C1'],'asset':'source.jpg'} for i in range(1,5)]}
         (self.d/'content.json').write_text(json.dumps(data))
         self.visuals=self.d/'ready_slides'; self.visuals.mkdir()
-        (self.visuals/'slide-1.jpg').write_bytes(b'final-render')
+        for i in range(1,5): (self.visuals/f'slide-{i}.jpg').write_bytes(f'final-render-{i}'.encode())
         self.life=EditorialLifecycle(self.d)
     def tearDown(self): self.tmp.cleanup()
     def test_not_promotable_before_approval(self):
