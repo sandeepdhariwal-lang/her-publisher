@@ -35,7 +35,8 @@ def validate_content(data: Any, package_dir: Path) -> list[str]:
     revision = data.get("revision")
     if isinstance(revision, bool) or not isinstance(revision, int) or revision < 1:
         errors.append("revision must be a positive integer")
-    if data.get("pillar") not in PILLARS:
+    pillar = data.get("pillar")
+    if not isinstance(pillar, str) or pillar not in PILLARS:
         errors.append("pillar must be heritage, wisdom or branding")
 
     editorial = data.get("editorial")
@@ -91,9 +92,10 @@ def validate_content(data: Any, package_dir: Path) -> list[str]:
                 errors.append(f"Claim {claim_id} has no supporting source_ids")
             elif any(not isinstance(source_id, str) or source_id not in source_ids for source_id in linked):
                 errors.append(f"Claim {claim_id} references an unknown source")
-            if claim.get("status") not in {"supported", "interpretation", "needs_review"}:
+            status = claim.get("status")
+            if not isinstance(status, str) or status not in {"supported", "interpretation", "needs_review"}:
                 errors.append(f"Claim {claim_id} has invalid status")
-            elif claim.get("status") == "needs_review":
+            elif status == "needs_review":
                 errors.append(f"Claim {claim_id} still needs review")
 
     slides = data.get("slides")
