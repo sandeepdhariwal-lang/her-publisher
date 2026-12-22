@@ -30,7 +30,9 @@ Do not commit any secret or private signing material. The Durable Object passes 
 
 ## Persistence and asset boundary
 - Supabase `her_runtime_jobs` is the operational job ledger; the Cloudflare Workflow remains the execution engine.
-- Job input, result, error and lifecycle timestamps are persisted. The API creates the ledger row before dispatch and records dispatch failures.
+- Job input, result, error and lifecycle timestamps are persisted. The API creates the ledger row before dispatch.
+- If the R2 promotion succeeds but Workflow creation fails, the job remains queued with a diagnostic error instead of being marked terminal. An authenticated operator can call `POST /v1/jobs/{job_id}/dispatch` to recover it. Recovery reads the persisted job, verifies the immutable R2 object and SHA-256, then creates the Workflow using the original job ID. It does not require or reuse the original signed approval.
+- Recovery is limited to queued jobs. If the expected R2 object is missing or its checksum metadata differs, the job is marked errored and a new signed approval request is required. Completed/running/errored jobs are not re-dispatched by this route.
 - The existing Python `R2AssetStore` remains the canonical immutable asset adapter for HER's `her-plates` bucket. The current `validate_content` operation does not upload assets and does not receive R2 credentials. A future render/promote operation must use that adapter behind the visual-approval gate.
 - No production schema migration, R2 write, or deployment is performed by the code change itself.
 
