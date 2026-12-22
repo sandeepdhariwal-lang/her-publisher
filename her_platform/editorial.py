@@ -1,0 +1,123 @@
+"""Local-first HER editorial approval and immutable revision lifecycle."""
+from __future__ import annotations
+import hashlib, json, re
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+PILLARS = {"heritage", "wisdom", "branding"}
+class EditorialError(ValueError): pass
+
+def _now(): return datetime.now(timezone.utc).isoformat()
+def _sha(path: Path):
+    h=hashlib.sha256()
+    with path.open('rb') as f:
+        for chunk in iter(lambda:f.read(1024*1024), b''): h.update(chunk)
+    return h.hexdigest()
+
+def validate_content(data: Any, package_dir: Path) -> list[str]:
+    errors=[]
+    if not isinstance(data,dict): return ["Content root must be an object"]
+    for field in ("schema_version","content_id","revision","pillar","editorial","sources","claims","slides"):
+        if field not in data: errors.append(f"Missing required field: {field}")
+    if data.get('schema_version') != '1.0': errors.append('schema_version must be 1.0')
+    if not isinstance(data.get('content_id'),str) or not re.fullmatch(r'HER-[A-Z0-9-]+',data['content_id']): errors.append('content_id must use HER-... format')
+    if not isinstance(data.get('revision'),int) or data['revision']<1: errors.append('revision must be a positive integer')
+    if data.get('pillar') not in PILLARS: errors.append('pillar must be heritage, wisdom or branding')
+    ed=data.get('editorial')
+    if not isinstance(ed,dict) or any(not isinstance(ed.get(k),str) or not ed[k].strip() for k in ('title','central_thesis','summary')): errors.append('editorial requires non-empty title, central_thesis and summary')
+    sources=data.get('sources'); source_ids=set()
+    if not isinstance(sources,list) or not sources: errors.append('sources must be a non-empty list')
+    else:
+        for i,s in enumerate(sources,1):
+            if not isinstance(s,dict) or not s.get('source_id') or not s.get('title') or not (s.get('url') or s.get('document_ref')): errors.append(f'Source {i} requires source_id, title and url/document_ref')
+            else: source_ids.add(s['source_id'])
+    claims=data.get('claims'); claim_ids=set()
+    if not isinstance(claims,list) or not claims: errors.append('claims must be a non-empty list')
+    else:
+        for i,c in enumerate(claims,1):
+            if not isinstance(c,dict) or not c.get('claim_id') or not c.get('text'): errors.append(f'Claim {i} requires claim_id and text'); continue
+            claim_ids.add(c['claim_id']); linked=c.get('source_ids',[])
+            if not isinstance(linked,list) or not linked: errors.append(f"Claim {c['claim_id']} has no supporting source_ids")
+            elif any(s not in source_ids for s in linked): errors.append(f"Claim {c['claim_id']} references an unknown source")
+            if c.get('status') not in {'supported','interpretation','needs_review'}: errors.append(f"Claim {c['claim_id']} has invalid status")
+            if c.get('status')=='needs_review': errors.append(f"Claim {c['claim_id']} still needs review")
+    slides=data.get('slides')
+    if not isinstance(slides,list) or not slides: errors.append('slides must be a non-empty list')
+    else:
+        for i,s in enumerate(slides,1):
+            if not isinstance(s,dict): errors.append(f'Slide {i} must be an object'); continue
+            if s.get('slide_number')!=i: errors.append('Slide numbers must be contiguous and ordered from 1')
+            if not s.get('headline') or not s.get('body'): errors.append(f'Slide {i} requires headline and body')
+            ids=s.get('claim_ids',[])
+            if not isinstance(ids,list) or any(x not in claim_ids for x in ids): errors.append(f'Slide {i} references an unknown claim')
+            asset=s.get('asset')
+            if asset:
+                p=Path(asset)
+                if p.is_absolute() or '..' in p.parts: errors.append(f'Slide {i} asset path is unsafe')
+                elif not (package_dir/p).is_file(): errors.append(f'Slide {i} asset is missing: {asset}')
+    return errors
+
+def snapshot(content_path: Path, visual_dir: Path | None = None):
+    data=json.loads(content_path.read_text(encoding='utf-8')); assets=[]
+    for slide in data.get('slides',[]):
+        asset=slide.get('asset')
+        if asset:
+            p=content_path.parent/asset
+            if not p.is_file(): raise EditorialError(f'Missing asset: {asset}')
+            assets.append({'path':asset,'sha256':_sha(p),'bytes':p.stat().st_size})
+    rendered=[]
+    if visual_dir is not None:
+        visual_dir=Path(visual_dir)
+        files=sorted(p for p in visual_dir.glob('slide-*.jpg') if p.is_file())
+        if not files: raise EditorialError(f'No rendered slide JPEGs found in {visual_dir}')
+        for p in files:
+            rendered.append({'name':p.name,'sha256':_sha(p),'bytes':p.stat().st_size})
+    return {'content_sha256':_sha(content_path),'assets':assets,'rendered_visuals':rendered}
+
+class EditorialLifecycle:
+    def __init__(self, package_dir: Path):
+        self.package_dir=Path(package_dir); self.content_path=self.package_dir/'content.json'; self.state_path=self.package_dir/'lifecycle.json'
+    def load_content(self):
+        if not self.content_path.is_file(): raise EditorialError('content.json not found')
+        try: return json.loads(self.content_path.read_text(encoding='utf-8'))
+        except json.JSONDecodeError as e: raise EditorialError(f'Invalid content JSON: {e}') from e
+    def validate(self): return validate_content(self.load_content(),self.package_dir)
+    def load_state(self):
+        d=self.load_content()
+        if self.state_path.exists():
+            state=json.loads(self.state_path.read_text(encoding='utf-8'))
+            if state.get('content_id') != d.get('content_id') or state.get('revision') != d.get('revision'):
+                raise EditorialError('Lifecycle identity/revision does not match content.json; create a new revision lifecycle')
+            return state
+        return {'content_id':d['content_id'],'revision':d['revision'],'status':'draft','events':[]}
+    def _save(self,state): self.state_path.write_text(json.dumps(state,indent=2,ensure_ascii=False)+'\n',encoding='utf-8')
+    def approve_content(self,reviewer,note=''):
+        errors=self.validate()
+        if errors: raise EditorialError('Content validation failed: '+'; '.join(errors))
+        state=self.load_state()
+        if state['status'] not in {'draft','rejected'}: raise EditorialError(f"Cannot content-approve from {state['status']}")
+        state.update(status='content_approved',content_approval={'reviewer':reviewer,'note':note,'at':_now()})
+        state['events'].append({'event':'content_approved','reviewer':reviewer,'at':_now()}); self._save(state); return state
+    def approve_visual(self,reviewer,note='',visual_dir=None):
+        state=self.load_state()
+        if state['status']!='content_approved': raise EditorialError('Visual approval requires content_approved state')
+        if visual_dir is None: raise EditorialError('Visual approval requires --visual-dir pointing to rendered ready_slides')
+        errors=self.validate()
+        if errors: raise EditorialError('Content validation failed: '+'; '.join(errors))
+        frozen=snapshot(self.content_path,visual_dir)
+        state.update(status='visual_approved',visual_approval={'reviewer':reviewer,'note':note,'at':_now(),'snapshot':frozen})
+        state['events'].append({'event':'visual_approved','reviewer':reviewer,'at':_now(),'rendered_visual_count':len(frozen['rendered_visuals'])}); self._save(state); return state
+    def verify_frozen(self,visual_dir=None):
+        state=self.load_state()
+        if state.get('status')!='visual_approved': return False
+        approved=state.get('visual_approval',{}).get('snapshot',{})
+        if not approved.get('rendered_visuals') or visual_dir is None: return False
+        return approved==snapshot(self.content_path,visual_dir)
+    def reject(self,reviewer,note):
+        state=self.load_state()
+        if state['status'] not in {'draft','content_approved'}: raise EditorialError(f"Cannot reject from {state['status']}")
+        state.update(status='rejected',rejection={'reviewer':reviewer,'note':note,'at':_now()})
+        state['events'].append({'event':'rejected','reviewer':reviewer,'note':note,'at':_now()}); self._save(state); return state
+    def status(self):
+        state=self.load_state(); state['frozen_snapshot_valid']=self.verify_frozen() if state['status']=='visual_approved' else None; return state

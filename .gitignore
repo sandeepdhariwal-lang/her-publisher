@@ -1,0 +1,13 @@
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Environment and local system files
+.env
+.DS_Store
+
+# Local HER working assets
+raw_slides/
+ready_slides/
