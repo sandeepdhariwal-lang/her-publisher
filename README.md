@@ -21,6 +21,11 @@ Python API health endpoints:
 - `/health/live`
 - `/health/ready`
 
+
+## Trial architecture
+
+HER follows the lean trial architecture in [HER_TRIAL_ARCHITECTURE_V1.md](HER_TRIAL_ARCHITECTURE_V1.md). The active path is the local-first Python platform, Supabase/R2 where needed, and Zernio for approved publishing. The separate `her-runtime` Worker/container/Workflow implementation is parked and is not required for the trial. Do not extend its audit, reconciliation or approval-signature infrastructure unless a demonstrated trial requirement makes it necessary.
+
 ## Safety
 
 Instagram publishing remains disabled by default and requires explicit `--publish` after destination verification. Never place production credentials in source. HER credentials must remain isolated from RankMyASIN. Do not overwrite immutable R2 assets when identity or revision is unclear.
