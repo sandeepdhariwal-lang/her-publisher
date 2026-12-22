@@ -1,16 +1,21 @@
 import { DurableObject, WorkflowEntrypoint } from "cloudflare:workers";
 import type { WorkflowEvent, WorkflowStep } from "cloudflare:workers";
 
-interface Env {
-  HER_RUNTIME_CONTAINER: DurableObjectNamespace<HerRuntimeContainer>;
-  HER_API_TOKEN: string;
-  HER_RUNTIME_API_TOKEN: string;
-  HER_JOB_WORKFLOW: Workflow<JobParams>;
+declare global {
+  namespace Cloudflare {
+    interface Env {
+      HER_API_TOKEN: string;
+      HER_RUNTIME_API_TOKEN: string;
+    }
+  }
 }
+
+type JsonValue = string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue };
+type JsonObject = { [key: string]: JsonValue };
 
 type JobParams = {
   operation: "validate_content";
-  content: Record<string, unknown>;
+  content: JsonObject;
 };
 
 function json(data: unknown, status = 200): Response {
@@ -90,7 +95,7 @@ export class HERJobWorkflow extends WorkflowEntrypoint<Env, JobParams> {
     const result = await step.do(
       "validate HER content",
       { retries: { limit: 2, delay: "5 seconds", backoff: "exponential" } },
-      async () => {
+      async (): Promise<JsonValue> => {
         const container = this.env.HER_RUNTIME_CONTAINER.getByName("her-python-runtime");
         const response = await container.fetch("https://runtime/v1/validate-content", {
           method: "POST",
@@ -100,7 +105,7 @@ export class HERJobWorkflow extends WorkflowEntrypoint<Env, JobParams> {
           },
           body: JSON.stringify({ content: event.payload.content }),
         });
-        const body = await response.json() as Record<string, unknown>;
+        const body = await response.json() as JsonValue;
         if (!response.ok) {
           throw new Error(`Python runtime returned HTTP ${response.status}`);
         }
@@ -112,7 +117,7 @@ export class HERJobWorkflow extends WorkflowEntrypoint<Env, JobParams> {
 }
 
 export default {
-  async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+  async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
     if (request.method === "GET" && url.pathname === "/health/live") {
       return json({ status: "ok", service: "her-runtime-orchestrator" });
@@ -123,14 +128,21 @@ export default {
     if (request.method === "POST" && url.pathname === "/v1/jobs") {
       const raw = await request.text();
       if (raw.length > 1_000_000) return json({ error: "Request exceeds 1 MB" }, 413);
-      let body: Record<string, unknown>;
-      try { body = JSON.parse(raw) as Record<string, unknown>; }
-      catch { return json({ error: "Invalid JSON" }, 400); }
+      let body: JsonObject;
+      try {
+        const parsed = JSON.parse(raw) as JsonValue;
+        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+          return json({ error: "Request body must be a JSON object" }, 400);
+        }
+        body = parsed as JsonObject;
+      } catch {
+        return json({ error: "Invalid JSON" }, 400);
+      }
       if (body.operation !== "validate_content" || !body.content || typeof body.content !== "object" || Array.isArray(body.content)) {
         return json({ error: "Only validate_content with a content object is currently supported" }, 400);
       }
       const instance = await env.HER_JOB_WORKFLOW.create({
-        params: { operation: "validate_content", content: body.content as Record<string, unknown> },
+        params: { operation: "validate_content", content: body.content as JsonObject },
       });
       return json({ job_id: instance.id, status: "queued", operation: "validate_content" }, 202);
     }
