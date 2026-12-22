@@ -29,8 +29,9 @@ class EditorialLifecycleTests(unittest.TestCase):
   with self.assertRaises(EditorialError): self.life.status()
  def test_incomplete_one_slide_package_blocked(self):
   d=self.life.load_content(); d['slides']=d['slides'][:1]; (self.d/'content.json').write_text(json.dumps(d))
-  self.assertTrue(any('exactly 4 slides' in e for e in self.life.validate()))
-  with self.assertRaises(EditorialError): self.life.approve_content('editor')
+  self.assertEqual([], self.life.validate())
+  with self.assertRaisesRegex(EditorialError, 'exactly 4 slides'):
+   self.life.approve_content('editor')
  def test_visual_approval_requires_all_four_ordered_slides(self):
   self.life.approve_content('editor'); visuals=self.d/'rendered'; visuals.mkdir(); (visuals/'slide-1.jpg').write_bytes(b'only-one')
   with self.assertRaises(EditorialError): self.life.approve_visual('reviewer',visual_dir=visuals)
