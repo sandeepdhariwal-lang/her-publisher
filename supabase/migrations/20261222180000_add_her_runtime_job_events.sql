@@ -25,6 +25,12 @@ create index if not exists her_runtime_job_events_reconcile_attempts_idx
   on public.her_runtime_job_events (job_id, event_type)
   where event_type = 'reconcile_started';
 
+-- Serialize attempt numbers per job so concurrent operator requests cannot
+-- bypass the five-attempt ceiling.
+create unique index if not exists her_runtime_job_events_attempt_uidx
+  on public.her_runtime_job_events (job_id, attempt)
+  where event_type = 'reconcile_started';
+
 alter table public.her_runtime_job_events enable row level security;
 revoke all on table public.her_runtime_job_events from anon, authenticated;
 grant all on table public.her_runtime_job_events to service_role;
