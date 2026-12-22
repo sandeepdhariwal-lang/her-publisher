@@ -50,9 +50,10 @@ async function updateJob(env: Env, id: string, patch: Record<string, unknown>): 
 
 
 type WorkflowSnapshot = {
-  status: "queued" | "running" | "paused" | "errored" | "terminated" | "complete" | "waiting" | "waitingForPause" | "unknown";
+  status: "queued" | "running" | "paused" | "errored" | "terminated" | "complete" | "waiting" | "waitingForPause" | "rollingBack" | "unknown";
   error?: { name: string; message: string };
   output?: unknown;
+  rollback?: { outcome: "complete" | "failed"; error: { name: string; message: string } | null } | null;
 };
 
 async function appendJobEvent(env: Env, event: {
@@ -506,16 +507,24 @@ export default {
         let ledgerStatus = job.status;
         if (workflowStatus.status === "queued") {
           ledgerStatus = "queued"; patch.status = "queued"; patch.error = null;
-        } else if (["running", "paused", "waiting", "waitingForPause"].includes(workflowStatus.status)) {
+        } else if (["running", "paused", "waiting", "waitingForPause", "rollingBack"].includes(workflowStatus.status)) {
           ledgerStatus = "running"; patch.status = "running";
-          patch.started_at = job.started_at ?? now; patch.error = workflowStatus.error?.message ?? null;
+          patch.started_at = job.started_at ?? now;
+          patch.error = workflowStatus.error?.message ?? workflowStatus.rollback?.error?.message ?? null;
         } else if (workflowStatus.status === "complete") {
           ledgerStatus = "complete"; patch.status = "complete";
           patch.result = workflowStatus.output ?? job.result; patch.completed_at = now; patch.error = null;
         } else if (workflowStatus.status === "errored" || workflowStatus.status === "terminated") {
           ledgerStatus = "errored"; patch.status = "errored";
-          patch.error = (workflowStatus.error?.message ?? `Workflow ${workflowStatus.status}`).slice(0, 2000);
+          patch.error = (workflowStatus.error?.message ?? workflowStatus.rollback?.error?.message ?? `Workflow ${workflowStatus.status}`).slice(0, 2000);
           patch.completed_at = now;
+        } else {
+          await appendJobEvent(env, { job_id: jobId, event_type: "workflow_missing_manual_review",
+            from_status: job.status, to_status: job.status, workflow_status: workflowStatus.status,
+            attempt: nextAttempt, details: { policy: "unrecognized Workflow status; ledger left unchanged" } });
+          return json({ error: "Unrecognized Workflow status; ledger left unchanged",
+            job_id: jobId, ledger_status: job.status, workflow_status: workflowStatus.status,
+            manual_review_required: true }, 409);
         }
         await updateJob(env, jobId, patch);
         await appendJobEvent(env, { job_id: jobId, event_type: "reconciled",
