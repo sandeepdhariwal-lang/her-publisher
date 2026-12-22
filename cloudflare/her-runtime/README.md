@@ -13,7 +13,7 @@ This is a separate Cloudflare Worker named `her-runtime`. It does not modify the
 Set these Worker secrets with Wrangler:
 - `HER_API_TOKEN`: caller-to-orchestrator bearer token.
 - `HER_RUNTIME_API_TOKEN`: orchestrator-to-Python bearer token.
-- `HER_ASSET_PROMOTION_TOKEN`: separate bearer secret required for R2 asset promotion.
+- `HER_ASSET_APPROVAL_PUBLIC_KEY`: base64-encoded raw 32-byte Ed25519 public key used to verify per-asset approval signatures. Keep the corresponding private key offline in the trusted approval process.
 - `SUPABASE_URL`: HER Supabase project URL.
 - `SUPABASE_SERVICE_ROLE_KEY`: server-only key used by the Worker to write/read the private job ledger. Never pass it into the Python container or expose it to clients.
 
@@ -35,7 +35,7 @@ Do not commit either value. The Durable Object passes only the second secret int
 - No production schema migration, R2 write, or deployment is performed by the code change itself.
 
 ## Explicit scope boundary
-The runtime exposes content validation and token-authorized R2 asset promotion. The promotion token is a shared capability gate, not a per-asset cryptographic approval record; callers must keep it restricted to the trusted approval process. Rendering, editorial approval decisions, Supabase publishing-pointer updates and Zernio publishing remain outside this runtime. Publishing must remain a separate approval-gated operation.
+The runtime exposes content validation and token-authorized R2 asset promotion. R2 promotion requires a per-asset Ed25519 signature verified against the configured public key; the private signing key remains outside the Worker. Rendering, editorial approval decisions, Supabase publishing-pointer updates and Zernio publishing remain outside this runtime. Publishing must remain a separate approval-gated operation.
 
 ## Local development
 Install dependencies, then run `npm run dev` from this directory. Configure local secrets in `.dev.vars` (never commit it).
@@ -43,7 +43,7 @@ Install dependencies, then run `npm run dev` from this directory. Configure loca
 
 ## Approval-gated immutable R2 asset promotion
 - Worker binding `HER_ASSETS` points to the existing `her-plates` bucket.
-- `POST /v1/jobs` supports `store_approved_asset` with an additional `x-her-asset-promotion-token` secret. This separate token is required; without it, asset promotion fails closed.
+- `POST /v1/jobs` supports `store_approved_asset` with an additional `asset-specific Ed25519 signature. This separate token is required; without it, asset promotion fails closed.
 - The request accepts one JPEG or JSON manifest (maximum 8 MB decoded object; request envelope maximum 12 MB), a revision-scoped HER object key, and a SHA-256 digest. Content type must match the key suffix. The Worker recomputes the digest before writing.
 - R2 writes use an atomic create-only condition. Existing keys are accepted only when their stored SHA-256 metadata matches; different content is rejected.
 - The Worker writes the R2 object before dispatching the Workflow. The Workflow then verifies the object and records its key, checksum, size and ETag in the durable job result. If dispatch fails after the write, the job is marked errored but the immutable R2 object remains; retrying the same key and same checksum is idempotent. A different checksum is rejected.
