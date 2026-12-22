@@ -1,10 +1,12 @@
 import json
 import tempfile
+import shutil
 import unittest
 from pathlib import Path
 from PIL import Image
 
 from scripts.her_render import render_package
+from her_platform.editorial import EditorialLifecycle, EditorialError
 
 
 class HERRenderTests(unittest.TestCase):
@@ -12,8 +14,11 @@ class HERRenderTests(unittest.TestCase):
         root = Path(__file__).resolve().parents[1]
         package = root / "examples" / "reference-story"
         with tempfile.TemporaryDirectory() as tmp:
+            approved_package = Path(tmp) / "reference-story"
+            shutil.copytree(package, approved_package)
+            EditorialLifecycle(approved_package).approve_content("CI test reviewer")
             output = Path(tmp) / "ready_slides"
-            paths = render_package(package, output)
+            paths = render_package(approved_package, output)
             self.assertEqual(
                 ["slide-1.jpg", "slide-2.jpg", "slide-3.jpg", "slide-4.jpg"],
                 [path.name for path in paths],
@@ -25,6 +30,13 @@ class HERRenderTests(unittest.TestCase):
                 self.assertLess(path.stat().st_size, 8 * 1024 * 1024)
             manifest = json.loads((output / "package.json").read_text())
             self.assertEqual([1, 2, 3, 4], [s["index"] for s in manifest["slides"]])
+
+    def test_draft_package_cannot_be_rendered(self):
+        root = Path(__file__).resolve().parents[1]
+        package = root / "examples" / "reference-story"
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaises(EditorialError):
+                render_package(package, Path(tmp) / "out")
 
     def test_rejects_non_contiguous_slide_order(self):
         with tempfile.TemporaryDirectory() as tmp:
