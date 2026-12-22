@@ -312,11 +312,17 @@ export default {
           operation: isAsset ? "store_approved_asset" : "validate_content",
           status: "queued",
           input: isAsset ? { object_key: body.object_key, sha256: body.sha256, content_type: body.content_type, approval: body.approval } : body,
+          approval_nonce: isAsset ? ((body.approval as JsonObject).nonce as string) : null,
           created_at: now,
           updated_at: now,
         }),
       });
       if (!inserted.ok) {
+        // A nonce is single-use across all asset approvals. PostgREST reports a
+        // unique-index collision as HTTP 409; never write R2 on this path.
+        if (isAsset && inserted.status === 409) {
+          return json({ error: "Asset approval nonce has already been used" }, 409);
+        }
         return json({ error: "Unable to persist job before dispatch" }, 503);
       }
       try {
