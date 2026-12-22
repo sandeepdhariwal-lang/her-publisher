@@ -1,7 +1,7 @@
 import { DurableObject, WorkflowEntrypoint } from "cloudflare:workers";
 import type { WorkflowEvent, WorkflowStep } from "cloudflare:workers";
 
-interface Env {
+interface Env extends Cloudflare.Env {
   HER_API_TOKEN: string;
   HER_RUNTIME_API_TOKEN: string;
 }
