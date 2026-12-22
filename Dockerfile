@@ -1,0 +1,27 @@
+# HER Python runtime foundation
+# Builds the existing FastAPI health/readiness app; no publishing API is exposed.
+FROM python:3.11-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1
+
+WORKDIR /app
+
+RUN addgroup --system her && adduser --system --ingroup her her
+
+COPY requirements.txt .
+RUN python -m pip install --upgrade pip \
+    && python -m pip install -r requirements.txt
+
+COPY app.py .
+COPY her_platform ./her_platform
+COPY scripts ./scripts
+
+USER her
+EXPOSE 8080
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
+  CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health/live', timeout=3)"
+
+CMD ["uvicorn", "app:app", "--host", "0.0.0.0", "--port", "8080"]
