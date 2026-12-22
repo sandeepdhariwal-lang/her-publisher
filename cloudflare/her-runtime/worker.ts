@@ -59,6 +59,33 @@ async function readJob(env: Env, id: string): Promise<JobRecord | null> {
   return rows[0] ?? null;
 }
 
+/** Re-dispatch a persisted queued job without reusing its expired/single-use approval. */
+async function dispatchPersistedJob(env: Env, job: JobRecord): Promise<string> {
+  let params: JobParams;
+  if (job.operation === "store_approved_asset") {
+    const key = job.input.object_key;
+    const expected = job.input.sha256;
+    if (typeof key !== "string" || typeof expected !== "string") {
+      throw new Error("Persisted asset job is missing its immutable key or digest");
+    }
+    const object = await env.HER_ASSETS.head(key);
+    if (!object || object.customMetadata?.sha256 !== expected) {
+      throw new Error("Approved R2 object is not present with the expected SHA-256; a new approval request is required");
+    }
+    params = { operation: "store_approved_asset", object_key: key, sha256: expected };
+  } else if (job.operation === "validate_content") {
+    const content = job.input.content;
+    if (!content || typeof content !== "object" || Array.isArray(content)) {
+      throw new Error("Persisted validation job has no valid content payload");
+    }
+    params = { operation: "validate_content", content: content as JsonObject };
+  } else {
+    throw new Error("Unsupported persisted HER operation");
+  }
+  const instance = await env.HER_JOB_WORKFLOW.create({ id: job.id, params });
+  return instance.id;
+}
+
 type JsonValue = string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue };
 type JsonObject = { [key: string]: JsonValue };
 
@@ -354,13 +381,39 @@ export default {
         return json({ job_id: instance.id, status: "queued", operation: workflowParams.operation }, 202);
       } catch (error) {
         const failedAt = new Date().toISOString();
+        // Keep the ledger queued: if the immutable R2 write succeeded but
+        // Workflow creation failed, the authenticated dispatch-recovery route
+        // can verify the object and resume without consuming another approval.
         await updateJob(env, jobId, {
-          status: "errored",
+          status: "queued",
           error: error instanceof Error ? error.message.slice(0, 2000) : "Workflow dispatch failed",
-          completed_at: failedAt,
           updated_at: failedAt,
         });
-        return json({ error: "Unable to dispatch durable job", job_id: jobId }, 503);
+        return json({ error: "Unable to dispatch durable job; it remains queued for recovery", job_id: jobId }, 503);
+      }
+    }
+
+    const dispatchMatch = url.pathname.match(/^\/v1\/jobs\/([A-Za-z0-9_-]+)\/dispatch$/);
+    if (request.method === "POST" && dispatchMatch) {
+      const jobId = dispatchMatch[1];
+      try {
+        const job = await readJob(env, jobId);
+        if (!job) return json({ error: "Job not found" }, 404);
+        if (job.status !== "queued") {
+          return json({ error: "Only queued jobs can be re-dispatched", status: job.status }, 409);
+        }
+        const instanceId = await dispatchPersistedJob(env, job);
+        const dispatchedAt = new Date().toISOString();
+        await updateJob(env, jobId, { error: null, updated_at: dispatchedAt });
+        return json({ job_id: instanceId, status: "queued", operation: job.operation, recovered: true }, 202);
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "Dispatch recovery failed";
+        if (message.includes("not present with the expected SHA-256")) {
+          const failedAt = new Date().toISOString();
+          await updateJob(env, jobId, { status: "errored", error: message.slice(0, 2000), completed_at: failedAt, updated_at: failedAt });
+          return json({ error: "Asset promotion cannot be recovered; a new approval request is required", job_id: jobId }, 409);
+        }
+        return json({ error: "Unable to re-dispatch queued job", job_id: jobId }, 503);
       }
     }
 
