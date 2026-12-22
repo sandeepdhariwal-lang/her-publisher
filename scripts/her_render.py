@@ -8,9 +8,10 @@ from __future__ import annotations
 
 import argparse
 import json
-import textwrap
 from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont
+
+from her_platform.editorial import EditorialLifecycle, EditorialError
 
 WIDTH, HEIGHT = 1080, 1350
 BACKGROUND = (244, 243, 239)
@@ -77,6 +78,8 @@ def render_slide(slide: dict, index: int, total: int, content_id: str,
 
     y = 205
     title_lines = _wrap(draw, str(slide["headline"]), title_font, body_width)
+    if y + len(title_lines) * 75 + 90 > HEIGHT - 220:
+        raise ValueError(f"Slide {index} headline exceeds the safe text area")
     for line in title_lines:
         draw.text((left, y), line, font=title_font, fill=INK)
         y += 75
@@ -84,7 +87,10 @@ def render_slide(slide: dict, index: int, total: int, content_id: str,
     draw.line((left, y, right, y), fill=RULE, width=2)
     y += 52
 
-    for line in _wrap(draw, str(slide["body"]), body_font, body_width):
+    body_lines = _wrap(draw, str(slide["body"]), body_font, body_width)
+    if y + sum(22 if not line else 47 for line in body_lines) > HEIGHT - 145:
+        raise ValueError(f"Slide {index} copy exceeds the safe text area")
+    for line in body_lines:
         if not line:
             y += 22
             continue
@@ -106,6 +112,12 @@ def render_slide(slide: dict, index: int, total: int, content_id: str,
 def render_package(package_dir: Path, output_dir: Path) -> list[Path]:
     content_path = package_dir / "content.json"
     data = json.loads(content_path.read_text(encoding="utf-8"))
+    lifecycle = EditorialLifecycle(package_dir)
+    if lifecycle.load_state().get("status") != "content_approved":
+        raise EditorialError("Rendering requires content_approved status; approve content first")
+    errors = lifecycle.validate()
+    if errors:
+        raise EditorialError("Content validation failed: " + "; ".join(errors))
     slides = data.get("slides")
     if not isinstance(slides, list) or not slides:
         raise ValueError("content.json must contain a non-empty slides list")
