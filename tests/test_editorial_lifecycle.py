@@ -44,6 +44,10 @@ class EditorialLifecycleTests(unittest.TestCase):
   errors=self.life.validate()
   self.assertTrue(any('Duplicate source_id' in e for e in errors))
   self.assertTrue(any('Duplicate claim_id' in e for e in errors))
+
+ def test_reference_story_package_passes_canonical_validator(self):
+  package=Path(__file__).resolve().parents[1]/'examples'/'reference-story'
+  self.assertEqual([],EditorialLifecycle(package).validate())
  def test_slide_order_enforced(self):
   d=self.life.load_content(); d['slides'][0]['slide_number']=2; (self.d/'content.json').write_text(json.dumps(d)); self.assertTrue(any('contiguous' in e for e in self.life.validate()))
 if __name__=='__main__': unittest.main()
