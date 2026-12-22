@@ -19,6 +19,16 @@ python scripts/her_editorial.py verify path/to/package
 python scripts/her_editorial.py reject path/to/package --reviewer "Name" --note "..."
 ```
 
+## Visual production
+The local renderer currently supports the four HER reference-story slide roles. It produces deterministic 1080 × 1350 progressive JPEGs and a package manifest. Its diagrams are original schematic illustrations, not documentary photographs, measured surveys or historically exact reconstructions.
+
+- Slide 1: abstract temple/chariot composition.
+- Slide 2: 24-marker wheel diagram.
+- Slide 3: three-part architectural sequence.
+- Slide 4: schematic lost/surviving/roofless condition key.
+
+Use `examples/reference-story/VISUAL_BRIEF.md` for the content-specific visual brief and `VISUAL_QA_CHECKLIST_V1.md` before human visual approval. The checklist is a review aid, not an automated claim of factual accuracy. The renderer does not create archival imagery or independently verify the historical details depicted.
+
 ## State transitions
 `draft -> content_approved -> visual_approved`
 `draft/content_approved -> rejected`
