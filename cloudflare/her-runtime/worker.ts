@@ -6,7 +6,7 @@ interface Env extends Cloudflare.Env {
   HER_RUNTIME_API_TOKEN: string;
   SUPABASE_URL: string;
   SUPABASE_SERVICE_ROLE_KEY: string;
-  HER_ASSET_PROMOTION_TOKEN: string;
+  HER_ASSET_APPROVAL_PUBLIC_KEY: string;
   HER_ASSETS: R2Bucket;
 }
 
@@ -85,6 +85,40 @@ function constantTimeEqual(a: string, b: string): boolean {
   let diff = 0;
   for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
   return diff === 0;
+}
+async function verifyAssetApproval(env: Env, body: JsonObject): Promise<boolean> {
+  const approval = body.approval;
+  if (!approval || typeof approval !== "object" || Array.isArray(approval)) return false;
+  const a = approval as JsonObject;
+  const fields = ["content_id", "revision", "object_key", "sha256", "content_type", "expires_at", "nonce", "signature"];
+  if (fields.some((field) => typeof a[field] !== "string")) return false;
+  if (!env.HER_ASSET_APPROVAL_PUBLIC_KEY) return false;
+  const contentId = a.content_id as string;
+  const revision = a.revision as string;
+  const objectKey = a.object_key as string;
+  const sha256 = a.sha256 as string;
+  const contentType = a.content_type as string;
+  const expiresAt = a.expires_at as string;
+  const nonce = a.nonce as string;
+  const signature = a.signature as string;
+  if (!/^HER-[A-Z0-9-]+$/.test(contentId) || !/^\\d{4}$/.test(revision) || !/^[a-f0-9]{64}$/.test(sha256) || !/^[A-Za-z0-9_-]{16,128}$/.test(nonce)) return false;
+  if (objectKey !== body.object_key || sha256 !== body.sha256 || contentType !== body.content_type) return false;
+  if (objectKey.split("/")[1] !== contentId || objectKey.split("/")[3] !== revision) return false;
+  const expiry = Date.parse(expiresAt);
+  const now = Date.now();
+  if (!Number.isFinite(expiry) || expiry < now || expiry > now + 10 * 60 * 1000) return false;
+  let publicKey: Uint8Array;
+  let sig: Uint8Array;
+  try {
+    publicKey = Uint8Array.from(atob(env.HER_ASSET_APPROVAL_PUBLIC_KEY), (c) => c.charCodeAt(0));
+    sig = Uint8Array.from(atob(signature), (c) => c.charCodeAt(0));
+  } catch { return false; }
+  if (publicKey.length !== 32 || sig.length !== 64) return false;
+  const message = ["HER_ASSET_APPROVAL_V1", contentId, revision, objectKey, sha256, contentType, expiresAt, nonce].join("\n");
+  try {
+    const key = await crypto.subtle.importKey("raw", publicKey, { name: "Ed25519" }, false, ["verify"]);
+    return await crypto.subtle.verify({ name: "Ed25519" }, key, sig, new TextEncoder().encode(message));
+  } catch { return false; }
 }
 
 /** One isolated Python runtime instance, supervised by a Durable Object. */
@@ -236,10 +270,7 @@ export default {
         return json({ error: "Supported operations: validate_content, store_approved_asset" }, 400);
       }
       if (isAsset) {
-        if (!env.HER_ASSET_PROMOTION_TOKEN) return json({ error: "Asset promotion is not configured" }, 503);
-        if (!constantTimeEqual(request.headers.get("x-her-asset-promotion-token") ?? "", env.HER_ASSET_PROMOTION_TOKEN)) {
-          return json({ error: "Asset promotion approval required" }, 403);
-        }
+        if (!env.HER_ASSET_APPROVAL_PUBLIC_KEY) return json({ error: "Signed asset approval is not configured" }, 503);
         if (typeof body.object_key !== "string" || !/^plates\/HER-[A-Z0-9-]+\/revisions\/\d{4}\/(slides\/slide-\d{3}\.jpg|manifest\.json)$/.test(body.object_key)) {
           return json({ error: "Invalid HER immutable asset key" }, 400);
         }
@@ -251,6 +282,9 @@ export default {
         const isManifestKey = (body.object_key as string).endsWith("/manifest.json");
         if ((isManifestKey && body.content_type !== "application/json") || (!isManifestKey && body.content_type !== "image/jpeg")) {
           return json({ error: "Asset content type does not match immutable object key" }, 415);
+        }
+        if (!(await verifyAssetApproval(env, body))) {
+          return json({ error: "A valid, unexpired, asset-specific Ed25519 approval is required" }, 403);
         }
       }
       const jobId = crypto.randomUUID();
@@ -277,7 +311,7 @@ export default {
           id: jobId,
           operation: isAsset ? "store_approved_asset" : "validate_content",
           status: "queued",
-          input: isAsset ? { object_key: body.object_key, sha256: body.sha256, content_type: body.content_type } : body,
+          input: isAsset ? { object_key: body.object_key, sha256: body.sha256, content_type: body.content_type, approval: body.approval } : body,
           created_at: now,
           updated_at: now,
         }),
@@ -296,7 +330,7 @@ export default {
             const stored = await env.HER_ASSETS.put(key, assetBytes, {
               onlyIf: { etagDoesNotMatch: "*" },
               httpMetadata: { contentType: body.content_type as string, cacheControl: "public, max-age=31536000, immutable" },
-              customMetadata: { sha256: body.sha256 as string, contentId: key.split("/")[1], approvalGate: "token-authorized" },
+              customMetadata: { sha256: body.sha256 as string, contentId: key.split("/")[1], approvalGate: "ed25519-signed-v1", approvalNonce: (body.approval as JsonObject).nonce as string, approvalExpiresAt: (body.approval as JsonObject).expires_at as string },
             });
             if (!stored) {
               const raced = await env.HER_ASSETS.head(key);
