@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Deterministic local HER carousel renderer.
 
-Renders canonical content.json slide copy into archival 4:5 JPEG placards.
+Renders canonical editorial copy and original schematic diagrams. Diagrams are
+editorial illustrations, not documentary evidence or measured reconstructions.
 No network, cloud storage, or publishing calls are made.
 """
 from __future__ import annotations
@@ -59,6 +60,87 @@ def _wrap(draw: ImageDraw.ImageDraw, text: str, font: ImageFont.ImageFont,
     return lines
 
 
+def _wheel(draw: ImageDraw.ImageDraw, cx: int, cy: int, radius: int,
+           spokes: int = 12, line_width: int = 3) -> None:
+    draw.ellipse((cx-radius, cy-radius, cx+radius, cy+radius),
+                 outline=INK, width=line_width)
+    draw.ellipse((cx-radius+13, cy-radius+13, cx+radius-13, cy+radius-13),
+                 outline=RULE, width=2)
+    draw.ellipse((cx-8, cy-8, cx+8, cy+8), outline=ACCENT, width=3)
+    import math
+    for index in range(spokes):
+        angle = 2 * math.pi * index / spokes
+        x = cx + int((radius-7) * math.cos(angle))
+        y = cy + int((radius-7) * math.sin(angle))
+        draw.line((cx, cy, x, y), fill=INK, width=line_width)
+
+
+def _draw_visual(draw: ImageDraw.ImageDraw, index: int) -> None:
+    """Draw a restrained, explicitly schematic visual for each story role."""
+    top, bottom = 935, 1168
+    draw.line((92, top, 988, top), fill=RULE, width=2)
+    draw.text((92, top + 13), "INTERPRETIVE DIAGRAM · NOT TO SCALE",
+              font=_font(14, True), fill=MUTED)
+
+    if index == 1:
+        # Platform, two wheels and abstracted superstructure; no lost tower.
+        base_y = 1112
+        draw.line((220, base_y, 850, base_y), fill=INK, width=5)
+        draw.line((270, 1065, 800, 1065), fill=INK, width=4)
+        draw.line((310, 1065, 360, 1018, 710, 1018, 760, 1065),
+                  fill=INK, width=3)
+        draw.line((390, 1018, 390, 985, 680, 985, 680, 1018),
+                  fill=RULE, width=3)
+        _wheel(draw, 390, 1112, 42, spokes=12, line_width=3)
+        _wheel(draw, 690, 1112, 42, spokes=12, line_width=3)
+        draw.line((815, 1085, 880, 1085), fill=ACCENT, width=3)
+        draw.polygon([(880, 1085), (864, 1076), (864, 1094)], fill=ACCENT)
+        draw.text((440, 1138), "SURYA’S CHARIOT · ARCHITECTURAL IDEA",
+                  font=_font(13, True), fill=MUTED, anchor="mm")
+    elif index == 2:
+        # Exactly 24 radial markers; deliberately a schematic count diagram.
+        _wheel(draw, 540, 1065, 88, spokes=24, line_width=4)
+        draw.text((540, 1065), "24", font=_font(34, True),
+                  fill=ACCENT, anchor="mm")
+        draw.text((700, 1065), "CARVED WHEELS",
+                  font=_font(20, True), fill=INK, anchor="lm")
+        draw.line((635, 1065, 680, 1065), fill=ACCENT, width=3)
+    elif index == 3:
+        # Relative sequence only; boxes intentionally equal-sized.
+        labels = ["VIMANA", "JAGAMOHANA", "NATA-MANDIRA"]
+        meanings = ["SANCTUARY", "AUDIENCE HALL", "DANCE HALL"]
+        starts = [130, 435, 740]
+        for x, label, meaning in zip(starts, labels, meanings):
+            draw.rectangle((x, 1010, x+210, 1080), outline=INK, width=3)
+            draw.text((x+105, 1045), label, font=_font(16, True),
+                      fill=INK, anchor="mm")
+            draw.text((x+105, 1105), meaning, font=_font(13),
+                      fill=MUTED, anchor="mm")
+        for x in (350, 655):
+            draw.line((x, 1045, x+70, 1045), fill=ACCENT, width=3)
+            draw.polygon([(x+70, 1045), (x+57, 1037), (x+57, 1053)],
+                         fill=ACCENT)
+    elif index == 4:
+        # Condition key: absent/ghosted tower, surviving hall, roofless hall.
+        draw.rectangle((135, 1020, 355, 1110), outline=RULE, width=3)
+        draw.line((135, 1020, 245, 965, 355, 1020), fill=RULE, width=3)
+        draw.line((135, 1020, 355, 1110), fill=RULE, width=1)
+        draw.line((355, 1110, 135, 1020), fill=RULE, width=1)
+        draw.text((245, 1134), "LOST", font=_font(14, True),
+                  fill=MUTED, anchor="mm")
+
+        draw.rectangle((430, 1000, 650, 1110), outline=INK, width=4)
+        draw.line((430, 1000, 540, 965, 650, 1000), fill=INK, width=4)
+        draw.text((540, 1134), "SURVIVING", font=_font(14, True),
+                  fill=INK, anchor="mm")
+
+        draw.line((735, 1020, 845, 965, 955, 1020), fill=ACCENT, width=3)
+        draw.line((735, 1020, 735, 1110, 955, 1110, 955, 1020),
+                  fill=INK, width=3)
+        draw.text((845, 1134), "ROOFLESS", font=_font(14, True),
+                  fill=ACCENT, anchor="mm")
+
+
 def render_slide(slide: dict, index: int, total: int, content_id: str,
                  output: Path) -> None:
     image = Image.new("RGB", (WIDTH, HEIGHT), BACKGROUND)
@@ -83,21 +165,22 @@ def render_slide(slide: dict, index: int, total: int, content_id: str,
     for line in title_lines:
         draw.text((left, y), line, font=title_font, fill=INK)
         y += 75
-    y += 38
+    y += 24
     draw.line((left, y, right, y), fill=RULE, width=2)
-    y += 52
+    y += 35
 
     body_lines = _wrap(draw, str(slide["body"]), body_font, body_width)
-    if y + sum(22 if not line else 47 for line in body_lines) > HEIGHT - 145:
-        raise ValueError(f"Slide {index} copy exceeds the safe text area")
+    body_height = sum(22 if not line else 43 for line in body_lines)
+    if y + body_height > 910:
+        raise ValueError(f"Slide {index} copy leaves insufficient room for its diagram")
     for line in body_lines:
         if not line:
-            y += 22
+            y += 18
             continue
         draw.text((left, y), line, font=body_font, fill=INK)
-        y += 47
-        if y > HEIGHT - 170:
-            raise ValueError(f"Slide {index} copy exceeds the safe text area")
+        y += 43
+
+    _draw_visual(draw, index)
 
     footer_y = HEIGHT - 105
     draw.line((left, footer_y - 24, right, footer_y - 24), fill=RULE, width=1)
@@ -126,6 +209,8 @@ def render_package(package_dir: Path, output_dir: Path) -> list[Path]:
             raise ValueError("Slides must be objects in contiguous slide_number order")
         if not isinstance(slide.get("headline"), str) or not isinstance(slide.get("body"), str):
             raise ValueError(f"Slide {index} requires headline and body text")
+    if len(slides) != 4:
+        raise ValueError("The current HER visual system supports exactly four slide roles")
 
     rendered = []
     for index, slide in enumerate(slides, 1):
@@ -138,6 +223,7 @@ def render_package(package_dir: Path, output_dir: Path) -> list[Path]:
         "content_id": data["content_id"],
         "revision": data["revision"],
         "format": "carousel",
+        "visual_mode": "original_schematic_diagrams",
         "slides": [
             {"index": index, "file": path.name}
             for index, path in enumerate(rendered, 1)
