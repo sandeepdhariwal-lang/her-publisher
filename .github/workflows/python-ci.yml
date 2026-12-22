@@ -11,6 +11,7 @@ on:
       - "requirements.txt"
       - "Dockerfile"
       - ".dockerignore"
+      - "cloudflare/her-runtime/**"
       - ".github/workflows/python-ci.yml"
   pull_request:
     paths:
@@ -46,3 +47,16 @@ jobs:
         run: python -m pytest -q
       - name: Build HER runtime container
         run: docker build --pull -t her-runtime:ci .
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install HER Worker dependencies
+        working-directory: cloudflare/her-runtime
+        run: npm install
+      - name: Generate Cloudflare binding types
+        working-directory: cloudflare/her-runtime
+        run: npx wrangler types
+      - name: Type-check HER Worker
+        working-directory: cloudflare/her-runtime
+        run: npx tsc --noEmit
