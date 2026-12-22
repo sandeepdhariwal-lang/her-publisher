@@ -1,13 +1,9 @@
 import { DurableObject, WorkflowEntrypoint } from "cloudflare:workers";
 import type { WorkflowEvent, WorkflowStep } from "cloudflare:workers";
 
-declare global {
-  namespace Cloudflare {
-    interface Env {
-      HER_API_TOKEN: string;
-      HER_RUNTIME_API_TOKEN: string;
-    }
-  }
+interface Env {
+  HER_API_TOKEN: string;
+  HER_RUNTIME_API_TOKEN: string;
 }
 
 type JsonValue = string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue };
@@ -92,7 +88,13 @@ export class HERJobWorkflow extends WorkflowEntrypoint<Env, JobParams> {
     if (event.payload.operation !== "validate_content") {
       throw new Error("Unsupported HER operation");
     }
-    const result = await step.do(
+    const doStep = step.do as unknown as (
+      name: string,
+      options: { retries: { limit: number; delay: string; backoff: "exponential" } },
+      callback: () => Promise<JsonValue>,
+    ) => Promise<JsonValue>;
+    const result = await doStep.call(
+      step,
       "validate HER content",
       { retries: { limit: 2, delay: "5 seconds", backoff: "exponential" } },
       async (): Promise<JsonValue> => {
