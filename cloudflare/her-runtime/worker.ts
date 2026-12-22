@@ -48,6 +48,39 @@ async function updateJob(env: Env, id: string, patch: Record<string, unknown>): 
   if (!response.ok) throw new Error(`HER job state update failed (HTTP ${response.status})`);
 }
 
+
+type WorkflowSnapshot = {
+  status: "queued" | "running" | "paused" | "errored" | "terminated" | "complete" | "waiting" | "waitingForPause" | "unknown";
+  error?: { name: string; message: string };
+  output?: unknown;
+};
+
+async function appendJobEvent(env: Env, event: {
+  job_id: string; event_type: string; from_status: string | null;
+  to_status: string | null; workflow_status: string | null;
+  attempt: number; details: JsonObject;
+}): Promise<void> {
+  const response = await supabaseRequest(env, "her_runtime_job_events", {
+    method: "POST", headers: { Prefer: "return=minimal" }, body: JSON.stringify(event),
+  });
+  if (!response.ok) throw new Error(`HER job audit write failed (HTTP ${response.status})`);
+}
+
+async function countReconciliationAttempts(env: Env, jobId: string): Promise<number> {
+  const response = await supabaseRequest(env,
+    `her_runtime_job_events?job_id=eq.${encodeURIComponent(jobId)}&event_type=eq.reconcile_started&select=id`,
+    { method: "GET" });
+  if (!response.ok) throw new Error(`HER job audit read failed (HTTP ${response.status})`);
+  return (await response.json() as Array<{ id: number }>).length;
+}
+
+async function readWorkflow(env: Env, jobId: string): Promise<WorkflowSnapshot | null> {
+  try {
+    const instance = await env.HER_JOB_WORKFLOW.get(jobId);
+    return await instance.status() as WorkflowSnapshot;
+  } catch { return null; }
+}
+
 async function readJob(env: Env, id: string): Promise<JobRecord | null> {
   const response = await supabaseRequest(
     env,
@@ -415,6 +448,97 @@ export default {
         }
         return json({ error: "Unable to re-dispatch queued job", job_id: jobId }, 503);
       }
+    }
+
+
+    const reconcileMatch = url.pathname.match(/^\\/v1\\/jobs\\/([A-Za-z0-9_-]+)\\/reconcile$/);
+    if (request.method === "POST" && reconcileMatch) {
+      const jobId = reconcileMatch[1];
+      try {
+        const job = await readJob(env, jobId);
+        if (!job) return json({ error: "Job not found" }, 404);
+        const attempts = await countReconciliationAttempts(env, jobId);
+        const nextAttempt = attempts + 1;
+        if (job.status === "queued" && attempts >= 5) {
+          await appendJobEvent(env, { job_id: jobId, event_type: "reconcile_limit_reached",
+            from_status: job.status, to_status: job.status, workflow_status: null,
+            attempt: nextAttempt, details: { limit: 5 } });
+          return json({ error: "Recovery limit reached; operator review required", job_id: jobId }, 429);
+        }
+        await appendJobEvent(env, { job_id: jobId, event_type: "reconcile_started",
+          from_status: job.status, to_status: job.status, workflow_status: null,
+          attempt: nextAttempt, details: { source: "authenticated_operator_request" } });
+
+        let workflowStatus = await readWorkflow(env, jobId);
+        if (!workflowStatus && job.status === "queued") {
+          try { await dispatchPersistedJob(env, job); }
+          catch (dispatchError) {
+            workflowStatus = await readWorkflow(env, jobId);
+            if (!workflowStatus) {
+              const message = dispatchError instanceof Error ? dispatchError.message : "Workflow dispatch failed";
+              if (message.includes("not present with the expected SHA-256")) {
+                const failedAt = new Date().toISOString();
+                await updateJob(env, jobId, { status: "errored", error: message.slice(0, 2000),
+                  completed_at: failedAt, updated_at: failedAt });
+                await appendJobEvent(env, { job_id: jobId, event_type: "asset_recovery_rejected",
+                  from_status: job.status, to_status: "errored", workflow_status: null,
+                  attempt: nextAttempt, details: { reason: message.slice(0, 1000) } });
+                return json({ error: "Asset cannot be recovered; new signed approval required", job_id: jobId }, 409);
+              }
+              await appendJobEvent(env, { job_id: jobId, event_type: "dispatch_failed",
+                from_status: job.status, to_status: job.status, workflow_status: null,
+                attempt: nextAttempt, details: { reason: message.slice(0, 1000) } });
+              return json({ error: "Dispatch could not be confirmed; job remains queued", job_id: jobId }, 503);
+            }
+          }
+          workflowStatus ??= await readWorkflow(env, jobId);
+        }
+        if (!workflowStatus) {
+          await appendJobEvent(env, { job_id: jobId, event_type: "workflow_missing_manual_review",
+            from_status: job.status, to_status: job.status, workflow_status: null,
+            attempt: nextAttempt, details: { policy: "running and terminal jobs are never restarted" } });
+          return json({ error: "Workflow missing or unavailable; automatic restart blocked",
+            job_id: jobId, ledger_status: job.status, manual_review_required: true }, 409);
+        }
+
+        const now = new Date().toISOString();
+        const patch: Record<string, unknown> = { updated_at: now };
+        let ledgerStatus = job.status;
+        if (workflowStatus.status === "queued") {
+          ledgerStatus = "queued"; patch.status = "queued"; patch.error = null;
+        } else if (["running", "paused", "waiting", "waitingForPause", "unknown"].includes(workflowStatus.status)) {
+          ledgerStatus = "running"; patch.status = "running";
+          patch.started_at = job.started_at ?? now; patch.error = workflowStatus.error?.message ?? null;
+        } else if (workflowStatus.status === "complete") {
+          ledgerStatus = "complete"; patch.status = "complete";
+          patch.result = workflowStatus.output ?? job.result; patch.completed_at = now; patch.error = null;
+        } else if (workflowStatus.status === "errored" || workflowStatus.status === "terminated") {
+          ledgerStatus = "errored"; patch.status = "errored";
+          patch.error = (workflowStatus.error?.message ?? `Workflow ${workflowStatus.status}`).slice(0, 2000);
+          patch.completed_at = now;
+        }
+        await updateJob(env, jobId, patch);
+        await appendJobEvent(env, { job_id: jobId, event_type: "reconciled",
+          from_status: job.status, to_status: ledgerStatus, workflow_status: workflowStatus.status,
+          attempt: nextAttempt, details: { workflow_error: workflowStatus.error?.message ?? null,
+            status_changed: job.status !== ledgerStatus } });
+        return json({ job_id: jobId, ledger_status: ledgerStatus,
+          workflow_status: workflowStatus.status, attempt: nextAttempt, reconciled: true });
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "Reconciliation failed";
+        return json({ error: "HER job reconciliation failed", job_id: jobId, detail: message.slice(0, 1000) }, 503);
+      }
+    }
+
+    const eventsMatch = url.pathname.match(/^\\/v1\\/jobs\\/([A-Za-z0-9_-]+)\\/events$/);
+    if (request.method === "GET" && eventsMatch) {
+      try {
+        const response = await supabaseRequest(env,
+          `her_runtime_job_events?job_id=eq.${encodeURIComponent(eventsMatch[1])}&select=id,event_type,from_status,to_status,workflow_status,attempt,details,created_at&order=id.asc`,
+          { method: "GET" });
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        return json({ job_id: eventsMatch[1], events: await response.json() });
+      } catch { return json({ error: "Unable to read HER job audit history" }, 503); }
     }
 
     const match = url.pathname.match(/^\/v1\/jobs\/([A-Za-z0-9_-]+)$/);
