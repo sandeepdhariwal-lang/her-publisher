@@ -16,6 +16,13 @@ def _sha(path: Path):
         for chunk in iter(lambda:f.read(1024*1024), b''): h.update(chunk)
     return h.hexdigest()
 
+def _production_slide_errors(data: Any) -> list[str]:
+    slides = data.get('slides') if isinstance(data, dict) else None
+    if not isinstance(slides, list) or len(slides) != REQUIRED_SLIDE_COUNT:
+        count = len(slides) if isinstance(slides, list) else 0
+        return [f'Production approval requires exactly {REQUIRED_SLIDE_COUNT} slides; found {count}']
+    return []
+
 def validate_content(data: Any, package_dir: Path) -> list[str]:
     errors=[]
     if not isinstance(data,dict): return ["Content root must be an object"]
@@ -46,8 +53,6 @@ def validate_content(data: Any, package_dir: Path) -> list[str]:
     slides=data.get('slides')
     if not isinstance(slides,list) or not slides: errors.append('slides must be a non-empty list')
     else:
-        if len(slides) != REQUIRED_SLIDE_COUNT:
-            errors.append(f'Production content must contain exactly {REQUIRED_SLIDE_COUNT} slides; found {len(slides)}')
         for i,s in enumerate(slides,1):
             if not isinstance(s,dict): errors.append(f'Slide {i} must be an object'); continue
             if s.get('slide_number')!=i: errors.append('Slide numbers must be contiguous and ordered from 1')
@@ -99,7 +104,7 @@ class EditorialLifecycle:
         return {'content_id':d['content_id'],'revision':d['revision'],'status':'draft','events':[]}
     def _save(self,state): self.state_path.write_text(json.dumps(state,indent=2,ensure_ascii=False)+'\n',encoding='utf-8')
     def approve_content(self,reviewer,note=''):
-        errors=self.validate()
+        errors=self.validate() + _production_slide_errors(self.load_content())
         if errors: raise EditorialError('Content validation failed: '+'; '.join(errors))
         state=self.load_state()
         if state['status'] not in {'draft','rejected'}: raise EditorialError(f"Cannot content-approve from {state['status']}")
@@ -109,7 +114,7 @@ class EditorialLifecycle:
         state=self.load_state()
         if state['status']!='content_approved': raise EditorialError('Visual approval requires content_approved state')
         if visual_dir is None: raise EditorialError('Visual approval requires --visual-dir pointing to rendered ready_slides')
-        errors=self.validate()
+        errors=self.validate() + _production_slide_errors(self.load_content())
         if errors: raise EditorialError('Content validation failed: '+'; '.join(errors))
         frozen=snapshot(self.content_path,visual_dir)
         state.update(status='visual_approved',visual_approval={'reviewer':reviewer,'note':note,'at':_now(),'snapshot':frozen})
