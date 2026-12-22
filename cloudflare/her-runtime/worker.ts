@@ -506,7 +506,7 @@ export default {
         let ledgerStatus = job.status;
         if (workflowStatus.status === "queued") {
           ledgerStatus = "queued"; patch.status = "queued"; patch.error = null;
-        } else if (["running", "paused", "waiting", "waitingForPause", "unknown"].includes(workflowStatus.status)) {
+        } else if (["running", "paused", "waiting", "waitingForPause"].includes(workflowStatus.status)) {
           ledgerStatus = "running"; patch.status = "running";
           patch.started_at = job.started_at ?? now; patch.error = workflowStatus.error?.message ?? null;
         } else if (workflowStatus.status === "complete") {
