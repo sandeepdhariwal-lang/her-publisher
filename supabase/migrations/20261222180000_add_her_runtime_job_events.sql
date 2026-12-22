@@ -32,8 +32,8 @@ create unique index if not exists her_runtime_job_events_attempt_uidx
   where event_type = 'reconcile_started';
 
 alter table public.her_runtime_job_events enable row level security;
-revoke all on table public.her_runtime_job_events from anon, authenticated;
-grant all on table public.her_runtime_job_events to service_role;
+revoke all on table public.her_runtime_job_events from anon, authenticated, service_role;
+grant select, insert on table public.her_runtime_job_events to service_role;
 grant usage, select on sequence public.her_runtime_job_events_id_seq to service_role;
 revoke all on sequence public.her_runtime_job_events_id_seq from anon, authenticated;
 
