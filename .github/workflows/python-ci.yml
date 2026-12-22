@@ -9,6 +9,8 @@ on:
       - "scripts/**"
       - "tests/**"
       - "requirements.txt"
+      - "Dockerfile"
+      - ".dockerignore"
       - ".github/workflows/python-ci.yml"
   pull_request:
     paths:
@@ -17,6 +19,8 @@ on:
       - "scripts/**"
       - "tests/**"
       - "requirements.txt"
+      - "Dockerfile"
+      - ".dockerignore"
       - ".github/workflows/python-ci.yml"
   workflow_dispatch:
 
@@ -40,3 +44,5 @@ jobs:
           python -m pip install -r requirements.txt pytest
       - name: Run test suite
         run: python -m pytest -q
+      - name: Build HER runtime container
+        run: docker build --pull -t her-runtime:ci .
