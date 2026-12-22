@@ -5,6 +5,7 @@ interface Env {
   HER_RUNTIME_CONTAINER: DurableObjectNamespace<HerRuntimeContainer>;
   HER_API_TOKEN: string;
   HER_RUNTIME_API_TOKEN: string;
+  HER_JOB_WORKFLOW: Workflow<JobParams>;
 }
 
 type JobParams = {
@@ -128,7 +129,7 @@ export default {
       if (body.operation !== "validate_content" || !body.content || typeof body.content !== "object" || Array.isArray(body.content)) {
         return json({ error: "Only validate_content with a content object is currently supported" }, 400);
       }
-      const instance = await ctx.exports.HERJobWorkflow.create({
+      const instance = await env.HER_JOB_WORKFLOW.create({
         params: { operation: "validate_content", content: body.content as Record<string, unknown> },
       });
       return json({ job_id: instance.id, status: "queued", operation: "validate_content" }, 202);
@@ -137,7 +138,7 @@ export default {
     const match = url.pathname.match(/^\/v1\/jobs\/([A-Za-z0-9_-]+)$/);
     if (request.method === "GET" && match) {
       try {
-        const instance = await ctx.exports.HERJobWorkflow.get(match[1]);
+        const instance = await env.HER_JOB_WORKFLOW.get(match[1]);
         return json({ job_id: match[1], ...(await instance.status()) });
       } catch {
         return json({ error: "Job not found" }, 404);
