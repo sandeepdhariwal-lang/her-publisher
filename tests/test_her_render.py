@@ -1,0 +1,41 @@
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from PIL import Image
+
+from scripts.her_render import render_package
+
+
+class HERRenderTests(unittest.TestCase):
+    def test_reference_story_renders_ordered_4x5_jpegs(self):
+        root = Path(__file__).resolve().parents[1]
+        package = root / "examples" / "reference-story"
+        with tempfile.TemporaryDirectory() as tmp:
+            output = Path(tmp) / "ready_slides"
+            paths = render_package(package, output)
+            self.assertEqual(
+                ["slide-1.jpg", "slide-2.jpg", "slide-3.jpg", "slide-4.jpg"],
+                [path.name for path in paths],
+            )
+            for path in paths:
+                with Image.open(path) as image:
+                    self.assertEqual((1080, 1350), image.size)
+                    self.assertEqual("JPEG", image.format)
+                self.assertLess(path.stat().st_size, 8 * 1024 * 1024)
+            manifest = json.loads((output / "package.json").read_text())
+            self.assertEqual([1, 2, 3, 4], [s["index"] for s in manifest["slides"]])
+
+    def test_rejects_non_contiguous_slide_order(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            package = Path(tmp)
+            (package / "content.json").write_text(json.dumps({
+                "content_id": "HER-TEST", "revision": 1,
+                "slides": [{"slide_number": 2, "headline": "Title", "body": "Body"}]
+            }))
+            with self.assertRaises(ValueError):
+                render_package(package, package / "out")
+
+
+if __name__ == "__main__":
+    unittest.main()
