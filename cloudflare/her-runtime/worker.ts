@@ -526,6 +526,9 @@ export default {
           workflow_status: workflowStatus.status, attempt: nextAttempt, reconciled: true });
       } catch (error) {
         const message = error instanceof Error ? error.message : "Reconciliation failed";
+        if (message.includes("HER job audit write failed (HTTP 409)")) {
+          return json({ error: "A reconciliation attempt is already being processed for this job", job_id: jobId }, 409);
+        }
         return json({ error: "HER job reconciliation failed", job_id: jobId, detail: message.slice(0, 1000) }, 503);
       }
     }
