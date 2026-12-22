@@ -311,7 +311,7 @@ export default {
           id: jobId,
           operation: isAsset ? "store_approved_asset" : "validate_content",
           status: "queued",
-          input: isAsset ? { object_key: body.object_key, sha256: body.sha256, content_type: body.content_type } : body,
+          input: isAsset ? { object_key: body.object_key, sha256: body.sha256, content_type: body.content_type, approval: body.approval } : body,
           created_at: now,
           updated_at: now,
         }),
@@ -330,7 +330,7 @@ export default {
             const stored = await env.HER_ASSETS.put(key, assetBytes, {
               onlyIf: { etagDoesNotMatch: "*" },
               httpMetadata: { contentType: body.content_type as string, cacheControl: "public, max-age=31536000, immutable" },
-              customMetadata: { sha256: body.sha256 as string, contentId: key.split("/")[1], approvalGate: "ed25519-signed-v1" },
+              customMetadata: { sha256: body.sha256 as string, contentId: key.split("/")[1], approvalGate: "ed25519-signed-v1", approvalNonce: (body.approval as JsonObject).nonce as string, approvalExpiresAt: (body.approval as JsonObject).expires_at as string },
             });
             if (!stored) {
               const raced = await env.HER_ASSETS.head(key);
