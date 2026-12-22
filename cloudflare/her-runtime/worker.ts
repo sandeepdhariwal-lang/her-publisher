@@ -25,7 +25,7 @@ async function supabaseRequest(env: Env, path: string, init: RequestInit = {}): 
   if (!env.SUPABASE_URL || !env.SUPABASE_SERVICE_ROLE_KEY) {
     throw new Error("HER job persistence is not configured");
   }
-  const base = env.SUPABASE_URL.replace(/\\/$/, "");
+  const base = env.SUPABASE_URL.replace(/\/$/, "");
   return fetch(`${base}/rest/v1/${path}`, {
     ...init,
     headers: {
@@ -142,6 +142,7 @@ export class HERJobWorkflow extends WorkflowEntrypoint<Env, JobParams> {
     await updateJob(this.env, event.instanceId, {
       status: "running",
       started_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
       error: null,
     });
     const doStep = step.do as unknown as (
@@ -150,36 +151,36 @@ export class HERJobWorkflow extends WorkflowEntrypoint<Env, JobParams> {
       callback: () => Promise<JsonValue>,
     ) => Promise<JsonValue>;
     try {
-    const result = await doStep.call(
-      step,
-      "validate HER content",
-      { retries: { limit: 2, delay: "5 seconds", backoff: "exponential" } },
-      async (): Promise<JsonValue> => {
-        const container = this.env.HER_RUNTIME_CONTAINER.getByName("her-python-runtime");
-        const response = await container.fetch("https://runtime/v1/validate-content", {
-          method: "POST",
-          headers: {
-            "content-type": "application/json",
-            authorization: `Bearer ${this.env.HER_RUNTIME_API_TOKEN}`,
-          },
-          body: JSON.stringify({ content: event.payload.content }),
-        });
-        const body = await response.json() as JsonValue;
-        if (!response.ok) {
-          throw new Error(`Python runtime returned HTTP ${response.status}`);
-        }
-        return body;
-      },
-    );
-    const completedAt = new Date().toISOString();
-    await updateJob(this.env, event.instanceId, {
-      status: "complete",
-      result,
-      completed_at: completedAt,
-      updated_at: completedAt,
-    });
-    return { operation: "validate_content", result };
-    } catch (error) {
+      const result = await doStep.call(
+        step,
+        "validate HER content",
+        { retries: { limit: 2, delay: "5 seconds", backoff: "exponential" } },
+        async (): Promise<JsonValue> => {
+          const container = this.env.HER_RUNTIME_CONTAINER.getByName("her-python-runtime");
+          const response = await container.fetch("https://runtime/v1/validate-content", {
+            method: "POST",
+            headers: {
+              "content-type": "application/json",
+              authorization: `Bearer ${this.env.HER_RUNTIME_API_TOKEN}`,
+            },
+            body: JSON.stringify({ content: event.payload.content }),
+          });
+          const body = await response.json() as JsonValue;
+          if (!response.ok) {
+            throw new Error(`Python runtime returned HTTP ${response.status}`);
+          }
+          return body;
+        },
+      );
+      const completedAt = new Date().toISOString();
+      await updateJob(this.env, event.instanceId, {
+        status: "complete",
+        result,
+        completed_at: completedAt,
+        updated_at: completedAt,
+      });
+      return { operation: "validate_content", result };
+      } catch (error) {
       const failedAt = new Date().toISOString();
       const message = error instanceof Error ? error.message : "Unknown workflow error";
       await updateJob(this.env, event.instanceId, {
