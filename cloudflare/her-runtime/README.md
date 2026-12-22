@@ -17,7 +17,7 @@ Set these Worker secrets with Wrangler:
 - `SUPABASE_URL`: HER Supabase project URL.
 - `SUPABASE_SERVICE_ROLE_KEY`: server-only key used by the Worker to write/read the private job ledger. Never pass it into the Python container or expose it to clients.
 
-Apply `supabase/migrations/20261222120000_create_her_runtime_jobs.sql` before deploying this revision. The migration creates `public.her_runtime_jobs`, enables RLS, revokes access from `anon` and `authenticated`, and grants table access only to `service_role`.
+Apply the HER runtime migrations in timestamp order before deploying this revision, including `20261222170000_add_her_asset_approval_nonce.sql` for single-use approval replay protection. The migration creates `public.her_runtime_jobs`, enables RLS, revokes access from `anon` and `authenticated`, and grants table access only to `service_role`.
 
 Do not commit any secret or private signing material. The Durable Object passes only the second secret into the Python container at startup. The container has outbound internet disabled.
 
@@ -49,6 +49,7 @@ Install dependencies, then run `npm run dev` from this directory. Configure loca
 - The Worker writes the R2 object before dispatching the Workflow. The Workflow then verifies the object and records its key, checksum, size and ETag in the durable job result. If dispatch fails after the write, the job is marked errored but the immutable R2 object remains; retrying the same key and same checksum is idempotent. A different checksum is rejected.
 - Configure `HER_ASSET_APPROVAL_PUBLIC_KEY` as a Worker secret before enabling the operation. The private signing key must remain in the trusted approval process and must never be exposed to content-generation clients.
 - The job ledger retains the signed approval evidence; newly created R2 objects retain the approval nonce and expiry as metadata.
+- Approval nonces are recorded in a dedicated unique ledger column. A nonce can be accepted only once across asset jobs; a replay receives HTTP 409 before any R2 write. A new signature (new nonce) is required for a separate approval attempt.
 - This operation does not update `her_plates` publishing pointers and does not publish.
 - The upload request body carries base64 data; keep individual objects at or below 8 MB. For larger assets, implement multipart upload separately.
 
