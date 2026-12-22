@@ -219,7 +219,7 @@ export default {
 
     if (request.method === "POST" && url.pathname === "/v1/jobs") {
       const raw = await request.text();
-      if (raw.length > 1_000_000) return json({ error: "Request exceeds 1 MB" }, 413);
+      if (raw.length > 12_000_000) return json({ error: "Request exceeds 12 MB" }, 413);
       let body: JsonObject;
       try {
         const parsed = JSON.parse(raw) as JsonValue;
@@ -248,13 +248,21 @@ export default {
           return json({ error: "Asset requires content_base64, content_type and SHA-256" }, 400);
         }
         if (!["image/jpeg", "application/json"].includes(body.content_type)) return json({ error: "Unsupported asset content type" }, 415);
+        const isManifestKey = (body.object_key as string).endsWith("/manifest.json");
+        if ((isManifestKey && body.content_type !== "application/json") || (!isManifestKey && body.content_type !== "image/jpeg")) {
+          return json({ error: "Asset content type does not match immutable object key" }, 415);
+        }
       }
       const jobId = crypto.randomUUID();
       const now = new Date().toISOString();
       let assetBytes: Uint8Array | undefined;
       if (isAsset) {
         try {
-          const binary = atob(body.content_base64 as string);
+          const encoded = body.content_base64 as string;
+          if (!/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(encoded)) {
+            return json({ error: "Invalid base64 asset payload" }, 400);
+          }
+          const binary = atob(encoded);
           if (binary.length > 8 * 1024 * 1024) return json({ error: "Asset exceeds 8 MB" }, 413);
           assetBytes = Uint8Array.from(binary, (character) => character.charCodeAt(0));
           const digest = await crypto.subtle.digest("SHA-256", assetBytes);
