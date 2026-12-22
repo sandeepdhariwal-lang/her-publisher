@@ -38,3 +38,14 @@ The first workflow executes content validation only. Rendering, editorial approv
 
 ## Local development
 Install dependencies, then run `npm run dev` from this directory. Configure local secrets in `.dev.vars` (never commit it).
+
+
+## Approval-gated immutable R2 asset promotion
+- Worker binding `HER_ASSETS` points to the existing `her-plates` bucket.
+- `POST /v1/jobs` supports `store_approved_asset` with an additional `x-her-asset-promotion-token` secret. This separate token is required; without it, asset promotion fails closed.
+- The request accepts one JPEG or JSON manifest (maximum 8 MB), a revision-scoped HER object key, and a SHA-256 digest. The Worker recomputes the digest before writing.
+- R2 writes use an atomic create-only condition. Existing keys are accepted only when their stored SHA-256 metadata matches; different content is rejected.
+- The Workflow then verifies the object and records its key, checksum, size and ETag in the durable job result.
+- Configure `HER_ASSET_PROMOTION_TOKEN` as a Worker secret before enabling the operation. Do not reuse `HER_API_TOKEN`.
+- This operation does not update `her_plates` publishing pointers and does not publish. The existing editorial process must authorize the asset promotion and supply the separate token. Keep this secret unavailable to general content-generation clients.
+- The upload request body carries base64 data; keep individual objects at or below 8 MB. For larger assets, implement multipart upload separately.
