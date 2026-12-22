@@ -6,6 +6,8 @@ interface Env extends Cloudflare.Env {
   HER_RUNTIME_API_TOKEN: string;
   SUPABASE_URL: string;
   SUPABASE_SERVICE_ROLE_KEY: string;
+  HER_ASSET_PROMOTION_TOKEN: string;
+  HER_ASSETS: R2Bucket;
 }
 
 type JobRecord = {
@@ -61,8 +63,10 @@ type JsonValue = string | number | boolean | null | JsonValue[] | { [key: string
 type JsonObject = { [key: string]: JsonValue };
 
 type JobParams = {
-  operation: "validate_content";
-  content: JsonObject;
+  operation: "validate_content" | "store_approved_asset";
+  content?: JsonObject;
+  object_key?: string;
+  sha256?: string;
 };
 
 function json(data: unknown, status = 200): Response {
@@ -136,7 +140,7 @@ export class HerRuntimeContainer extends DurableObject<Env> {
 /** Durable execution of one approved, explicitly supported backend operation. */
 export class HERJobWorkflow extends WorkflowEntrypoint<Env, JobParams> {
   override async run(event: WorkflowEvent<JobParams>, step: WorkflowStep) {
-    if (event.payload.operation !== "validate_content") {
+    if (event.payload.operation !== "validate_content" && event.payload.operation !== "store_approved_asset") {
       throw new Error("Unsupported HER operation");
     }
     await updateJob(this.env, event.instanceId, {
@@ -153,9 +157,19 @@ export class HERJobWorkflow extends WorkflowEntrypoint<Env, JobParams> {
     try {
       const result = await doStep.call(
         step,
-        "validate HER content",
+        event.payload.operation === "validate_content" ? "validate HER content" : "verify approved R2 asset",
         { retries: { limit: 2, delay: "5 seconds", backoff: "exponential" } },
         async (): Promise<JsonValue> => {
+          if (event.payload.operation === "store_approved_asset") {
+            const key = event.payload.object_key;
+            const expected = event.payload.sha256;
+            if (!key || !expected) throw new Error("Asset verification parameters are missing");
+            const object = await this.env.HER_ASSETS.head(key);
+            if (!object || object.customMetadata?.sha256 !== expected) {
+              throw new Error("R2 asset missing or SHA-256 metadata mismatch");
+            }
+            return { object_key: key, sha256: expected, size_bytes: object.size, etag: object.etag };
+          }
           const container = this.env.HER_RUNTIME_CONTAINER.getByName("her-python-runtime");
           const response = await container.fetch("https://runtime/v1/validate-content", {
             method: "POST",
@@ -179,7 +193,7 @@ export class HERJobWorkflow extends WorkflowEntrypoint<Env, JobParams> {
         completed_at: completedAt,
         updated_at: completedAt,
       });
-      return { operation: "validate_content", result };
+      return { operation: event.payload.operation, result };
       } catch (error) {
       const failedAt = new Date().toISOString();
       const message = error instanceof Error ? error.message : "Unknown workflow error";
@@ -216,19 +230,46 @@ export default {
       } catch {
         return json({ error: "Invalid JSON" }, 400);
       }
-      if (body.operation !== "validate_content" || !body.content || typeof body.content !== "object" || Array.isArray(body.content)) {
-        return json({ error: "Only validate_content with a content object is currently supported" }, 400);
+      const isValidation = body.operation === "validate_content" && !!body.content && typeof body.content === "object" && !Array.isArray(body.content);
+      const isAsset = body.operation === "store_approved_asset";
+      if (!isValidation && !isAsset) {
+        return json({ error: "Supported operations: validate_content, store_approved_asset" }, 400);
+      }
+      if (isAsset) {
+        if (!env.HER_ASSET_PROMOTION_TOKEN) return json({ error: "Asset promotion is not configured" }, 503);
+        if (!constantTimeEqual(request.headers.get("x-her-asset-promotion-token") ?? "", env.HER_ASSET_PROMOTION_TOKEN)) {
+          return json({ error: "Asset promotion approval required" }, 403);
+        }
+        if (typeof body.object_key !== "string" || !/^plates\/HER-[A-Z0-9-]+\/revisions\/\d{4}\/(slides\/slide-\d{3}\.jpg|manifest\.json)$/.test(body.object_key)) {
+          return json({ error: "Invalid HER immutable asset key" }, 400);
+        }
+        if (typeof body.sha256 !== "string" || !/^[a-f0-9]{64}$/.test(body.sha256) ||
+            typeof body.content_base64 !== "string" || typeof body.content_type !== "string") {
+          return json({ error: "Asset requires content_base64, content_type and SHA-256" }, 400);
+        }
+        if (!["image/jpeg", "application/json"].includes(body.content_type)) return json({ error: "Unsupported asset content type" }, 415);
       }
       const jobId = crypto.randomUUID();
       const now = new Date().toISOString();
+      let assetBytes: Uint8Array | undefined;
+      if (isAsset) {
+        try {
+          const binary = atob(body.content_base64 as string);
+          if (binary.length > 8 * 1024 * 1024) return json({ error: "Asset exceeds 8 MB" }, 413);
+          assetBytes = Uint8Array.from(binary, (character) => character.charCodeAt(0));
+          const digest = await crypto.subtle.digest("SHA-256", assetBytes);
+          const actual = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+          if (actual !== body.sha256) return json({ error: "Asset SHA-256 does not match payload" }, 422);
+        } catch { return json({ error: "Invalid base64 asset payload" }, 400); }
+      }
       const inserted = await supabaseRequest(env, "her_runtime_jobs", {
         method: "POST",
         headers: { Prefer: "return=minimal" },
         body: JSON.stringify({
           id: jobId,
-          operation: "validate_content",
+          operation: isAsset ? "store_approved_asset" : "validate_content",
           status: "queued",
-          input: body,
+          input: isAsset ? { object_key: body.object_key, sha256: body.sha256, content_type: body.content_type } : body,
           created_at: now,
           updated_at: now,
         }),
@@ -237,11 +278,32 @@ export default {
         return json({ error: "Unable to persist job before dispatch" }, 503);
       }
       try {
+        let workflowParams: JobParams;
+        if (isAsset && assetBytes) {
+          const key = body.object_key as string;
+          const existing = await env.HER_ASSETS.head(key);
+          if (existing) {
+            if (existing.customMetadata?.sha256 !== body.sha256) throw new Error("Immutable R2 key already exists with different content");
+          } else {
+            const stored = await env.HER_ASSETS.put(key, assetBytes, {
+              onlyIf: { etagDoesNotMatch: "*" },
+              httpMetadata: { contentType: body.content_type as string, cacheControl: "public, max-age=31536000, immutable" },
+              customMetadata: { sha256: body.sha256 as string, contentId: key.split("/")[1], approvalGate: "token-authorized" },
+            });
+            if (!stored) {
+              const raced = await env.HER_ASSETS.head(key);
+              if (!raced || raced.customMetadata?.sha256 !== body.sha256) throw new Error("Immutable R2 conditional write conflict");
+            }
+          }
+          workflowParams = { operation: "store_approved_asset", object_key: key, sha256: body.sha256 as string };
+        } else {
+          workflowParams = { operation: "validate_content", content: body.content as JsonObject };
+        }
         const instance = await env.HER_JOB_WORKFLOW.create({
           id: jobId,
-          params: { operation: "validate_content", content: body.content as JsonObject },
+          params: workflowParams,
         });
-        return json({ job_id: instance.id, status: "queued", operation: "validate_content" }, 202);
+        return json({ job_id: instance.id, status: "queued", operation: workflowParams.operation }, 202);
       } catch (error) {
         const failedAt = new Date().toISOString();
         await updateJob(env, jobId, {
