@@ -17,7 +17,7 @@ Set these Worker secrets with Wrangler:
 - `SUPABASE_URL`: HER Supabase project URL.
 - `SUPABASE_SERVICE_ROLE_KEY`: server-only key used by the Worker to write/read the private job ledger. Never pass it into the Python container or expose it to clients.
 
-Apply `supabase/migrations/20261222120000_create_her_runtime_jobs.sql` before deploying this revision. The migration creates `public.her_runtime_jobs`, enables RLS, revokes access from `anon` and `authenticated`, and grants table access only to `service_role`.
+Apply the HER runtime migrations in timestamp order before deploying this revision, including `20261222170000_add_her_asset_approval_nonce.sql` for single-use approval replay protection. The migration creates `public.her_runtime_jobs`, enables RLS, revokes access from `anon` and `authenticated`, and grants table access only to `service_role`.
 
 Do not commit any secret or private signing material. The Durable Object passes only the second secret into the Python container at startup. The container has outbound internet disabled.
 
