@@ -34,6 +34,8 @@ jobs:
         run: npm install
       - name: Test offline approval issuer
         run: npm run test:approval
+      - name: Test reconciliation safety
+        run: npm run test:reconciliation
       - name: Generate Cloudflare binding types
         run: npx wrangler types
       - name: Type-check Worker
