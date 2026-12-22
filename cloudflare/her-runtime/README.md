@@ -77,7 +77,7 @@ CI runs deterministic issuer tests and verifies Ed25519 signatures; it does not 
 - If a queued job has no Workflow instance, reconciliation attempts dispatch with the same ID. If the create response is ambiguous, it checks the original ID before reporting failure; it never intentionally creates a second instance.
 - A queued job is limited to five recorded reconciliation attempts. After that, automatic recovery stops and requires operator review.
 - Running or terminal jobs whose Workflow instance cannot be found are never restarted automatically. The endpoint returns HTTP 409 with `manual_review_required: true`.
-- Workflow statuses `queued`, `running`, `paused`, `waiting`, `waitingForPause`, `complete`, `errored` and `terminated` are mapped into the existing four-state Supabase job ledger. Paused/waiting instances remain operationally running in the ledger.
+- Workflow statuses `queued`, `running`, `paused`, `waiting`, `waitingForPause`, `rollingBack`, `complete`, `errored` and `terminated` are mapped into the existing four-state Supabase job ledger. Paused/waiting/rolling-back instances remain operationally running in the ledger. An unrecognized status is recorded for manual review and never reported as successfully reconciled.
 - `GET /v1/jobs/{job_id}/events` returns the append-only reconciliation history, including attempt number, ledger transition, Workflow status and diagnostic details.
 - The audit table `public.her_runtime_job_events` is private to `service_role`. Apply migration `20261222180000_add_her_runtime_job_events.sql` before enabling reconciliation.
 - Reconciliation is operator-triggered in this revision. No Cron Trigger or unattended retry loop is enabled.
