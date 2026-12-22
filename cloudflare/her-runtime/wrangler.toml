@@ -21,6 +21,7 @@ class_name = "HerRuntimeContainer"
 type = "durable-object"
 storage = "sqlite"
 
-[exports.HERJobWorkflow]
-type = "workflow"
+[[workflows]]
+binding = "HER_JOB_WORKFLOW"
 name = "her-job-workflow"
+class_name = "HERJobWorkflow"
