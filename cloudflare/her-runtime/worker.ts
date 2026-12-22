@@ -1,5 +1,6 @@
 import { DurableObject, WorkflowEntrypoint } from "cloudflare:workers";
 import type { WorkflowEvent, WorkflowStep } from "cloudflare:workers";
+import { isWorkflowInstanceNotFound, isReconciliationConflict, reserveReconciliationAttempt } from "./reconciliation";
 
 interface Env extends Cloudflare.Env {
   HER_API_TOKEN: string;
@@ -64,7 +65,7 @@ async function appendJobEvent(env: Env, event: {
   const response = await supabaseRequest(env, "her_runtime_job_events", {
     method: "POST", headers: { Prefer: "return=minimal" }, body: JSON.stringify(event),
   });
-  if (!response.ok) throw new Error(`HER job audit write failed (HTTP ${response.status})`);
+  if (!response.ok) throw Object.assign(new Error(`HER job audit write failed (HTTP ${response.status})`), { status: response.status });
 }
 
 async function countReconciliationAttempts(env: Env, jobId: string): Promise<number> {
@@ -73,15 +74,6 @@ async function countReconciliationAttempts(env: Env, jobId: string): Promise<num
     { method: "GET" });
   if (!response.ok) throw new Error(`HER job audit read failed (HTTP ${response.status})`);
   return (await response.json() as Array<{ id: number }>).length;
-}
-
-function isWorkflowInstanceNotFound(error: unknown): boolean {
-  if (!error || typeof error !== "object") return false;
-  const candidate = error as { status?: unknown; statusCode?: unknown; code?: unknown; cause?: unknown };
-  if (candidate.status === 404 || candidate.statusCode === 404 || candidate.code === 404) return true;
-  // Some runtime wrappers preserve the HTTP status on a nested cause.
-  if (candidate.cause && candidate.cause !== error) return isWorkflowInstanceNotFound(candidate.cause);
-  return false;
 }
 
 async function readWorkflow(env: Env, jobId: string): Promise<WorkflowSnapshot | null> {
@@ -474,17 +466,24 @@ export default {
       try {
         const job = await readJob(env, jobId);
         if (!job) return json({ error: "Job not found" }, 404);
-        const attempts = await countReconciliationAttempts(env, jobId);
-        const nextAttempt = attempts + 1;
-        if (job.status === "queued" && attempts >= 5) {
+        const reservation = await reserveReconciliationAttempt(
+          () => countReconciliationAttempts(env, jobId),
+          (attempt) => appendJobEvent(env, { job_id: jobId, event_type: "reconcile_started",
+            from_status: job.status, to_status: job.status, workflow_status: null,
+            attempt, details: { source: "authenticated_operator_request" } }),
+          isReconciliationConflict,
+          job.status === "queued" ? 5 : Number.MAX_SAFE_INTEGER,
+        );
+        const nextAttempt = reservation.attempt;
+        if (reservation.kind === "limit_reached") {
           await appendJobEvent(env, { job_id: jobId, event_type: "reconcile_limit_reached",
             from_status: job.status, to_status: job.status, workflow_status: null,
             attempt: nextAttempt, details: { limit: 5 } });
           return json({ error: "Recovery limit reached; operator review required", job_id: jobId }, 429);
         }
-        await appendJobEvent(env, { job_id: jobId, event_type: "reconcile_started",
-          from_status: job.status, to_status: job.status, workflow_status: null,
-          attempt: nextAttempt, details: { source: "authenticated_operator_request" } });
+        if (reservation.kind === "concurrent") {
+          return json({ error: "A reconciliation attempt is already being processed for this job", job_id: jobId }, 409);
+        }
 
         let workflowStatus = await readWorkflow(env, jobId);
         if (!workflowStatus && job.status === "queued") {
@@ -551,9 +550,6 @@ export default {
           workflow_status: workflowStatus.status, attempt: nextAttempt, reconciled: true });
       } catch (error) {
         const message = error instanceof Error ? error.message : "Reconciliation failed";
-        if (message.includes("HER job audit write failed (HTTP 409)")) {
-          return json({ error: "A reconciliation attempt is already being processed for this job", job_id: jobId }, 409);
-        }
         return json({ error: "HER job reconciliation failed", job_id: jobId, detail: message.slice(0, 1000) }, 503);
       }
     }
