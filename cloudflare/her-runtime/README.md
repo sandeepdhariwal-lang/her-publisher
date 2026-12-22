@@ -49,6 +49,7 @@ Install dependencies, then run `npm run dev` from this directory. Configure loca
 - The Worker writes the R2 object before dispatching the Workflow. The Workflow then verifies the object and records its key, checksum, size and ETag in the durable job result. If dispatch fails after the write, the job is marked errored but the immutable R2 object remains; retrying the same key and same checksum is idempotent. A different checksum is rejected.
 - Configure `HER_ASSET_APPROVAL_PUBLIC_KEY` as a Worker secret before enabling the operation. The private signing key must remain in the trusted approval process and must never be exposed to content-generation clients.
 - The job ledger retains the signed approval evidence; newly created R2 objects retain the approval nonce and expiry as metadata.
+- Approval nonces are recorded in a dedicated unique ledger column. A nonce can be accepted only once across asset jobs; a replay receives HTTP 409 before any R2 write. A new signature (new nonce) is required for a separate approval attempt.
 - This operation does not update `her_plates` publishing pointers and does not publish.
 - The upload request body carries base64 data; keep individual objects at or below 8 MB. For larger assets, implement multipart upload separately.
 
