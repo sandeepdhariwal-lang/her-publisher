@@ -25,3 +25,7 @@ storage = "sqlite"
 binding = "HER_JOB_WORKFLOW"
 name = "her-job-workflow"
 class_name = "HERJobWorkflow"
+
+[[r2_buckets]]
+binding = "HER_ASSETS"
+bucket_name = "her-plates"
