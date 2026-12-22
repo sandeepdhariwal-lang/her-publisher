@@ -75,11 +75,27 @@ async function countReconciliationAttempts(env: Env, jobId: string): Promise<num
   return (await response.json() as Array<{ id: number }>).length;
 }
 
+function isWorkflowInstanceNotFound(error: unknown): boolean {
+  if (!error || typeof error !== "object") return false;
+  const candidate = error as { status?: unknown; statusCode?: unknown; code?: unknown; cause?: unknown };
+  if (candidate.status === 404 || candidate.statusCode === 404 || candidate.code === 404) return true;
+  // Some runtime wrappers preserve the HTTP status on a nested cause.
+  if (candidate.cause && candidate.cause !== error) return isWorkflowInstanceNotFound(candidate.cause);
+  return false;
+}
+
 async function readWorkflow(env: Env, jobId: string): Promise<WorkflowSnapshot | null> {
+  let instance: Awaited<ReturnType<typeof env.HER_JOB_WORKFLOW.get>>;
   try {
-    const instance = await env.HER_JOB_WORKFLOW.get(jobId);
-    return await instance.status() as WorkflowSnapshot;
-  } catch { return null; }
+    instance = await env.HER_JOB_WORKFLOW.get(jobId);
+  } catch (error) {
+    // Only an explicit not-found response is safe to interpret as absence.
+    // Auth, rate-limit, network, and platform errors must stop reconciliation;
+    // treating them as missing could trigger an unnecessary dispatch.
+    if (isWorkflowInstanceNotFound(error)) return null;
+    throw error;
+  }
+  return await instance.status() as WorkflowSnapshot;
 }
 
 async function readJob(env: Env, id: string): Promise<JobRecord | null> {
