@@ -1,0 +1,156 @@
+{
+  "schema_version": "1.0",
+  "content_id": "HER-REFERENCE-01",
+  "revision": 1,
+  "pillar": "heritage",
+  "editorial": {
+    "title": "Konark: A Temple Conceived as the Sun’s Chariot",
+    "central_thesis": "The Sun Temple at Konark turns a cosmological image—the chariot of Surya—into an architectural composition whose sculpted wheels, horses and spatial sequence make the idea legible in stone.",
+    "summary": "A four-slide HER heritage story introducing the 13th-century Sun Temple at Konark through its patronage, chariot symbolism, architectural arrangement and sculptural programme. This is an editorial reference package, not a finished or approved publication."
+  },
+  "sources": [
+    {
+      "source_id": "S1",
+      "title": "Sun Temple, Konârak — UNESCO World Heritage Centre",
+      "url": "https://whc.unesco.org/en/list/246",
+      "publisher": "UNESCO World Heritage Centre",
+      "source_type": "official_heritage_record",
+      "supports": [
+        "13th-century date and reign of Narasimha Deva I",
+        "Chariot representation, 24 wheels and seven-horse description",
+        "Main architectural components and surviving condition"
+      ]
+    },
+    {
+      "source_id": "S2",
+      "title": "Sun Temple, Konarak — Archaeological Survey of India",
+      "url": "https://www.asi.nic.in/pages/WorldHeritageKonarak",
+      "publisher": "Archaeological Survey of India",
+      "source_type": "official_archaeological_record",
+      "supports": [
+        "Architectural components and their arrangement",
+        "Description of the sanctum, jagamohana and nata-mandira",
+        "Estimated height of the lost shikhara, explicitly qualified as presumed"
+      ]
+    },
+    {
+      "source_id": "S3",
+      "title": "Sun Temple, Konârak — Ministry of Culture",
+      "url": "https://culture.gov.in/sun-temple-konarak",
+      "publisher": "Government of India, Ministry of Culture",
+      "source_type": "official_government_record",
+      "supports": [
+        "Location on the eastern coast",
+        "13th-century date, Narasimhadeva I and Ganga dynasty",
+        "Kalinga architectural context and chariot symbolism"
+      ]
+    }
+  ],
+  "claims": [
+    {
+      "claim_id": "C1",
+      "text": "The Sun Temple at Konark was built in the 13th century under the reign of Narasimha Deva I of the Eastern Ganga dynasty.",
+      "source_ids": [
+        "S1",
+        "S3"
+      ],
+      "status": "supported"
+    },
+    {
+      "claim_id": "C2",
+      "text": "The temple is conceived as the chariot of Surya, the Sun God; its sculptural programme includes 24 carved wheels and a team of horses.",
+      "source_ids": [
+        "S1",
+        "S2",
+        "S3"
+      ],
+      "status": "supported"
+    },
+    {
+      "claim_id": "C3",
+      "text": "The principal architectural sequence includes the vimana or sanctuary, the jagamohana or audience hall, and the nata-mandira or dance hall.",
+      "source_ids": [
+        "S1",
+        "S2"
+      ],
+      "status": "supported"
+    },
+    {
+      "claim_id": "C4",
+      "text": "The sanctuary tower has been lost; the jagamohana remains the dominant surviving mass, while the dance hall is roofless.",
+      "source_ids": [
+        "S1",
+        "S2"
+      ],
+      "status": "supported"
+    },
+    {
+      "claim_id": "C5",
+      "text": "UNESCO identifies the temple as an outstanding example of Kalingan temple architecture and sculptural art.",
+      "source_ids": [
+        "S1"
+      ],
+      "status": "supported"
+    }
+  ],
+  "slides": [
+    {
+      "slide_number": 1,
+      "role": "Opening thesis",
+      "headline": "A Temple Built as the Sun’s Chariot",
+      "body": "Konark, Odisha · 13th century\n\nThe Sun Temple gives architectural form to the journey of Surya. Its monumental composition turns a celestial chariot into carved stone.",
+      "claim_ids": [
+        "C1",
+        "C2"
+      ],
+      "asset": null
+    },
+    {
+      "slide_number": 2,
+      "role": "The central idea",
+      "headline": "Cosmology, Made Architectural",
+      "body": "The temple is conceived as Surya’s chariot. Twenty-four carved wheels articulate the platform; horses complete the image of movement across the heavens.\n\nThe symbolism is not an added motif. It is the organising idea of the monument.",
+      "claim_ids": [
+        "C2"
+      ],
+      "asset": null
+    },
+    {
+      "slide_number": 3,
+      "role": "Architectural reading",
+      "headline": "Three Spaces, One Monumental Axis",
+      "body": "The complex brings together the vimana (sanctuary), jagamohana (audience hall) and nata-mandira (dance hall).\n\nTheir arrangement makes the temple readable as a sequence of sacred and ceremonial spaces.",
+      "claim_ids": [
+        "C3"
+      ],
+      "asset": null
+    },
+    {
+      "slide_number": 4,
+      "role": "What survives",
+      "headline": "A Monument and Its Ruins",
+      "body": "The sanctuary tower was lost. The jagamohana still dominates the site, while the nata-mandira survives without its roof.\n\nKonark is therefore read through both its original conception and the architecture that remains.",
+      "claim_ids": [
+        "C4",
+        "C5"
+      ],
+      "asset": null
+    }
+  ],
+  "source_metadata": {
+    "research_basis": "Official UNESCO, Archaeological Survey of India and Ministry of Culture records consulted 22 December 2026.",
+    "geographic_scope": "Konark, Odisha, India",
+    "editorial_status": "draft_reference_only"
+  },
+  "editorial_notes": {
+    "fact_check_status": "claims linked to official institutional sources; final editorial review still required",
+    "visual_asset_status": "no visual assets included",
+    "review_required": [
+      "Check final copy against the linked source records before publication.",
+      "Do not infer a precise original sanctuary height; ASI labels its estimate as presumed.",
+      "Do not use the phrase 'seven horses survive'; source descriptions distinguish the original seven-horse symbolism from surviving sculpture.",
+      "Create and inspect original or properly licensed visuals before visual approval.",
+      "Human content approval and visual approval are still required."
+    ]
+  }
+}

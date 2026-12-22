@@ -16,46 +16,119 @@ def _sha(path: Path):
     return h.hexdigest()
 
 def validate_content(data: Any, package_dir: Path) -> list[str]:
-    errors=[]
-    if not isinstance(data,dict): return ["Content root must be an object"]
-    for field in ("schema_version","content_id","revision","pillar","editorial","sources","claims","slides"):
-        if field not in data: errors.append(f"Missing required field: {field}")
-    if data.get('schema_version') != '1.0': errors.append('schema_version must be 1.0')
-    if not isinstance(data.get('content_id'),str) or not re.fullmatch(r'HER-[A-Z0-9-]+',data['content_id']): errors.append('content_id must use HER-... format')
-    if not isinstance(data.get('revision'),int) or data['revision']<1: errors.append('revision must be a positive integer')
-    if data.get('pillar') not in PILLARS: errors.append('pillar must be heritage, wisdom or branding')
-    ed=data.get('editorial')
-    if not isinstance(ed,dict) or any(not isinstance(ed.get(k),str) or not ed[k].strip() for k in ('title','central_thesis','summary')): errors.append('editorial requires non-empty title, central_thesis and summary')
-    sources=data.get('sources'); source_ids=set()
-    if not isinstance(sources,list) or not sources: errors.append('sources must be a non-empty list')
+    """Validate the HER editorial contract and referenced local assets."""
+    errors: list[str] = []
+    if not isinstance(data, dict):
+        return ["Content root must be an object"]
+
+    required = ("schema_version", "content_id", "revision", "pillar",
+                "editorial", "sources", "claims", "slides")
+    for field in required:
+        if field not in data:
+            errors.append(f"Missing required field: {field}")
+    if data.get("schema_version") != "1.0":
+        errors.append("schema_version must be 1.0")
+
+    content_id = data.get("content_id")
+    if not isinstance(content_id, str) or not re.fullmatch(r"HER-[A-Z0-9-]+", content_id):
+        errors.append("content_id must use HER-... format")
+    revision = data.get("revision")
+    if isinstance(revision, bool) or not isinstance(revision, int) or revision < 1:
+        errors.append("revision must be a positive integer")
+    pillar = data.get("pillar")
+    if not isinstance(pillar, str) or pillar not in PILLARS:
+        errors.append("pillar must be heritage, wisdom or branding")
+
+    editorial = data.get("editorial")
+    if not isinstance(editorial, dict):
+        errors.append("editorial must be an object")
     else:
-        for i,s in enumerate(sources,1):
-            if not isinstance(s,dict) or not s.get('source_id') or not s.get('title') or not (s.get('url') or s.get('document_ref')): errors.append(f'Source {i} requires source_id, title and url/document_ref')
-            else: source_ids.add(s['source_id'])
-    claims=data.get('claims'); claim_ids=set()
-    if not isinstance(claims,list) or not claims: errors.append('claims must be a non-empty list')
+        for field in ("title", "central_thesis", "summary"):
+            if not isinstance(editorial.get(field), str) or not editorial[field].strip():
+                errors.append(f"editorial requires non-empty {field}")
+
+    source_ids: set[str] = set()
+    sources = data.get("sources")
+    if not isinstance(sources, list) or not sources:
+        errors.append("sources must be a non-empty list")
     else:
-        for i,c in enumerate(claims,1):
-            if not isinstance(c,dict) or not c.get('claim_id') or not c.get('text'): errors.append(f'Claim {i} requires claim_id and text'); continue
-            claim_ids.add(c['claim_id']); linked=c.get('source_ids',[])
-            if not isinstance(linked,list) or not linked: errors.append(f"Claim {c['claim_id']} has no supporting source_ids")
-            elif any(s not in source_ids for s in linked): errors.append(f"Claim {c['claim_id']} references an unknown source")
-            if c.get('status') not in {'supported','interpretation','needs_review'}: errors.append(f"Claim {c['claim_id']} has invalid status")
-            if c.get('status')=='needs_review': errors.append(f"Claim {c['claim_id']} still needs review")
-    slides=data.get('slides')
-    if not isinstance(slides,list) or not slides: errors.append('slides must be a non-empty list')
+        for index, source in enumerate(sources, 1):
+            if not isinstance(source, dict):
+                errors.append(f"Source {index} must be an object")
+                continue
+            source_id, title = source.get("source_id"), source.get("title")
+            reference = source.get("url") or source.get("document_ref")
+            if not isinstance(source_id, str) or not source_id.strip():
+                errors.append(f"Source {index} requires a non-empty source_id")
+            else:
+                if source_id in source_ids:
+                    errors.append(f"Duplicate source_id: {source_id}")
+                source_ids.add(source_id)
+            if not isinstance(title, str) or not title.strip():
+                errors.append(f"Source {index} requires a non-empty title")
+            if not isinstance(reference, str) or not reference.strip():
+                errors.append(f"Source {index} requires a non-empty url or document_ref")
+
+    claim_ids: set[str] = set()
+    claims = data.get("claims")
+    if not isinstance(claims, list) or not claims:
+        errors.append("claims must be a non-empty list")
     else:
-        for i,s in enumerate(slides,1):
-            if not isinstance(s,dict): errors.append(f'Slide {i} must be an object'); continue
-            if s.get('slide_number')!=i: errors.append('Slide numbers must be contiguous and ordered from 1')
-            if not s.get('headline') or not s.get('body'): errors.append(f'Slide {i} requires headline and body')
-            ids=s.get('claim_ids',[])
-            if not isinstance(ids,list) or any(x not in claim_ids for x in ids): errors.append(f'Slide {i} references an unknown claim')
-            asset=s.get('asset')
-            if asset:
-                p=Path(asset)
-                if p.is_absolute() or '..' in p.parts: errors.append(f'Slide {i} asset path is unsafe')
-                elif not (package_dir/p).is_file(): errors.append(f'Slide {i} asset is missing: {asset}')
+        for index, claim in enumerate(claims, 1):
+            if not isinstance(claim, dict):
+                errors.append(f"Claim {index} must be an object")
+                continue
+            claim_id, claim_text = claim.get("claim_id"), claim.get("text")
+            if not isinstance(claim_id, str) or not claim_id.strip():
+                errors.append(f"Claim {index} requires a non-empty claim_id")
+                continue
+            if claim_id in claim_ids:
+                errors.append(f"Duplicate claim_id: {claim_id}")
+            claim_ids.add(claim_id)
+            if not isinstance(claim_text, str) or not claim_text.strip():
+                errors.append(f"Claim {claim_id} requires non-empty text")
+            linked = claim.get("source_ids")
+            if not isinstance(linked, list) or not linked:
+                errors.append(f"Claim {claim_id} has no supporting source_ids")
+            elif any(not isinstance(source_id, str) or source_id not in source_ids for source_id in linked):
+                errors.append(f"Claim {claim_id} references an unknown source")
+            status = claim.get("status")
+            if not isinstance(status, str) or status not in {"supported", "interpretation", "needs_review"}:
+                errors.append(f"Claim {claim_id} has invalid status")
+            elif status == "needs_review":
+                errors.append(f"Claim {claim_id} still needs review")
+
+    slides = data.get("slides")
+    if not isinstance(slides, list) or not slides:
+        errors.append("slides must be a non-empty list")
+    else:
+        for index, slide in enumerate(slides, 1):
+            if not isinstance(slide, dict):
+                errors.append(f"Slide {index} must be an object")
+                continue
+            number = slide.get("slide_number")
+            if isinstance(number, bool) or number != index:
+                errors.append("Slide numbers must be contiguous and ordered from 1")
+            for field in ("headline", "body"):
+                if not isinstance(slide.get(field), str) or not slide[field].strip():
+                    errors.append(f"Slide {index} requires non-empty {field}")
+            linked_claims = slide.get("claim_ids", [])
+            if not isinstance(linked_claims, list) or any(
+                not isinstance(claim_id, str) or claim_id not in claim_ids
+                for claim_id in linked_claims
+            ):
+                errors.append(f"Slide {index} references an unknown claim")
+            asset = slide.get("asset")
+            if asset is not None:
+                if not isinstance(asset, str) or not asset.strip():
+                    errors.append(f"Slide {index} asset must be a relative path")
+                else:
+                    asset_path = Path(asset)
+                    if asset_path.is_absolute() or ".." in asset_path.parts:
+                        errors.append(f"Slide {index} asset path is unsafe")
+                    elif not (package_dir / asset_path).is_file():
+                        errors.append(f"Slide {index} asset is missing: {asset}")
+
     return errors
 
 def snapshot(content_path: Path, visual_dir: Path | None = None):
